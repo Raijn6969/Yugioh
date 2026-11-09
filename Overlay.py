@@ -128,6 +128,7 @@ class MasterDuelImporter:
         self.tray = None
         self.is_running = False
         self.is_visible = True  # Status für den Smart Visibility Tracker
+        self._seen_other_fg = False  # war seit dem Start schon einmal ein fremdes Fenster vorne?
         self._hidden_by_x = False  # ✕ hat das Overlay im Tray versteckt (bis der Deck-Editor wieder auftaucht)
         self._import_t0 = None  # Startzeit des laufenden Imports (für den Timer)
         self._status_base = "Bereit für Import"  # Statustext ohne Laufzeit
@@ -535,7 +536,10 @@ class MasterDuelImporter:
                 self.replay_watch.enabled = self._use_memory()
                 if md_active and self._use_memory():
                     self._preload_memory()
-                if self._should_show(fg_pid == my_pid, md_active):
+                # Beim Start (Autostart) ist oft das eigene Fenster vorne und bliebe es bis zum nächsten Klick:
+                # "eigenes Fenster vorne" zählt erst, nachdem einmal ein anderes Fenster vorne war
+                self._seen_other_fg = self._seen_other_fg or fg_pid != my_pid
+                if self._should_show(fg_pid == my_pid and self._seen_other_fg, md_active):
                     if not self.is_visible:
                         self.root.wm_attributes("-alpha", 0.95)
                         self.is_visible = True

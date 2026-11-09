@@ -376,6 +376,28 @@ class OverlayTest(unittest.TestCase):
             self.assertFalse(app.editor_watch.paused)
         root.after_cancel(app._after_ids["focus"])
 
+    def test_own_foreground_at_start_does_not_keep_bar_visible(self):
+        """Autostart: das eigene Fenster ist vorne, kein Fokuswechsel, kein Master Duel -> ausblenden."""
+        root, app = self.open_app()
+        app.extras = None
+        app.is_visible = True
+
+        def loop(pid, md):
+            with mock.patch.object(Overlay.win32gui, "GetForegroundWindow", return_value=1), \
+                 mock.patch.object(Overlay.win32process, "GetWindowThreadProcessId", return_value=(0, pid)), \
+                 mock.patch.object(app, "_is_md_active", return_value=md):
+                _REAL_FOCUS_LOOP(app)
+
+        loop(os.getpid(), False)
+        self.assertFalse(app.is_visible)
+        app.editor_watch.stop()
+        app.editor_watch = mock.Mock(visible=True)
+        loop(4242, True)                   # Master Duel startet, Editor offen -> wieder nach den Regeln
+        self.assertTrue(app.is_visible)
+        loop(os.getpid(), False)           # danach zählt ein Klick auf den Importer
+        self.assertTrue(app.is_visible)
+        root.after_cancel(app._after_ids["focus"])
+
     def test_flat_and_snaps_to_bottom_edge(self):
         self.write_config(json.dumps({"IS_CALIBRATED": True}))
         root, app = self.open_app()
