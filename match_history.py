@@ -15,6 +15,8 @@ welches Menü vorne ist, und liest Daten ausschließlich auf Menü-Bildschirmen 
     häufiger nachgesehen.
   - Ergebnis-Bildschirm: "DuelResult" mit Duell-ID, Modus und Ergebnis → Match wird gespeichert ("live").
   - Match History (falls man sie öffnet): die letzten Duelle vollständig (Zugzahl, beide Decks, wer angefangen hat).
+    Gelesen alle CHECK_INTERVAL, solange sie offen ist (die Server-Antwort kommt erst nach dem Öffnen), und einmal
+    beim Verlassen (nicht, wenn danach ein Duell läuft).
     Ergänzt fehlende Duelle und ersetzt Live-Einträge derselben Duell-ID.
 Das eigene Deck wird nach seinen Archetypen benannt wie im Verlauf, dazu der Name in Master Duel.
 """
@@ -32,7 +34,6 @@ RESULT_VIEW = "DuelResultViewController"          # Ergebnis nach dem Duell
 DUEL_VIEWS = ("DuelClient",)                      # das Duell selbst: dann nichts lesen
 CHECK_INTERVAL = 1.5   # Sekunden zwischen zwei Blicken auf die offenen Menüs
 COIN_TOSS_INTERVAL = 0.2  # … solange der Münzwurf vorne ist (nach der Wahl bleibt er manchmal < 1 s)
-REREAD_INTERVAL = 6.0  # So oft wird die Match History bei offenem Menü erneut gelesen (Server-Antwort kommt später)
 HISTORY_SIZE = 20     # so viele Duelle zeigt die Match History in Master Duel
 REMIND_AT = (15, 18)  # Erinnerung, die Match History zu öffnen (ab HISTORY_SIZE nach jedem Duell)
 PENDING_MAX_AGE = 3 * 3600.0  # Münzwurf-Info gilt höchstens so lange für das nächste Ergebnis
@@ -231,7 +232,6 @@ class MatchWatcher:
         self.enabled = True
         self._started = False        # Daten vom Programmstart (letzte Match History, letztes Ergebnis) übernommen?
         self._views: List[str] = []
-        self._last_history = 0.0
         self._pending: Optional[CoinToss] = None  # vom Münzwurf, bis zum Ergebnis
         self._pending_deck = None                  # gewählte Deck-ID beim Münzwurf
         self._pending_at = 0.0
@@ -266,6 +266,7 @@ class MatchWatcher:
         memory = self.memory()
         views = memory.open_views()
         top = views[-1] if views else ""
+        was_history = self._views[-1:] == [HISTORY_VIEW]  # gerade verlassen? Dann noch einmal lesen
         changed, self._views = views != self._views, views
         if changed and DUEL_VIEWS[0] in views and top not in DUEL_VIEWS and not is_replay(views):
             # Nur zum Beobachten (kein Verhalten): liegt etwas über dem Duell (Pausenmenü o. Ä.)? Nur die Namen.
@@ -300,9 +301,7 @@ class MatchWatcher:
             record = self._live_record(memory, db)
             if record is not None:
                 records.append(record)
-        now = time.monotonic()
-        if not self._started or (top == HISTORY_VIEW and (changed or now - self._last_history >= REREAD_INTERVAL)):
-            self._last_history = now
+        if not self._started or top == HISTORY_VIEW or was_history:
             records += parse_history(memory.client_work("DuelHistory"))
         self._started = True
         updated: list = []

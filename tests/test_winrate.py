@@ -419,6 +419,31 @@ class MatchWatcherTest(unittest.TestCase):
         self.step(["HomeViewController", mh.HISTORY_VIEW])  # nichts mehr zu ergänzen
         self.assertEqual((calls, self.new), ([1], []))
 
+    def test_history_is_read_every_pass_while_open_and_once_on_leaving(self):
+        menu = ["HomeViewController"]
+        updated = []
+        self.watcher.on_updated = lambda: updated.append(1)
+        self.step(menu)  # Start: nichts da
+        self.step(menu + [mh.HISTORY_VIEW], DuelHistory={})  # Server hat noch nicht geantwortet
+        self.assertEqual(self.new, [])
+        self.step(menu + [mh.HISTORY_VIEW], DuelHistory={"58": {"1": entry_(91, 500, mh.WIN)}})
+        self.assertEqual(len(self.db.matches()), 1)
+        with mock.patch.object(self.db, "add_matches") as add:  # dieselben Daten: nichts zu schreiben
+            self.step(menu + [mh.HISTORY_VIEW])
+            self.step(menu)  # Verlassen: liest noch einmal
+            add.assert_not_called()
+        self.assertEqual((len(self.new), updated), (1, []))
+        self.step(menu + [mh.HISTORY_VIEW], DuelHistory={"58": {"1": entry_(91, 500, mh.WIN)}})
+        self.step(menu, DuelHistory={"58": {"1": entry_(91, 500, mh.WIN), "2": entry_(92, 600, mh.LOSS)}})
+        self.assertEqual(len(self.db.matches()), 2)  # beim Verlassen übernommen
+
+    def test_history_is_not_read_when_leaving_into_a_duel(self):
+        menu = ["HomeViewController"]
+        self.step(menu)
+        self.step(menu + [mh.HISTORY_VIEW], DuelHistory={})
+        self.step(menu + ["DuelClient"], DuelHistory={"58": {"1": entry_(91, 500, mh.WIN)}})
+        self.assertEqual((self.memory.reads, self.db.matches()), ([], []))
+
     def test_persistent_read_error_is_logged_once(self):
         self.watcher._stop = mock.Mock(wait=mock.Mock(side_effect=[False, False, False, True]))
         with mock.patch.object(self.watcher, "check", side_effect=RuntimeError("MD lädt")), \
