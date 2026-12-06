@@ -143,9 +143,14 @@ class HistoryPanel:
             self.placeholder.place_forget()
         else:
             self.placeholder.place(x=int(4 * self.s), rely=0.5, anchor="w")
+        self._cancel_search()
+        self._search_job = self.win.after(SEARCH_DELAY_MS, self.refresh)
+
+    def _cancel_search(self) -> None:
+        """Ausstehende Such-Verzögerung abbrechen (sonst feuert sie doppelt bzw. nach dem Schließen: Tcl-Fehler)."""
         if self._search_job is not None:
             self.win.after_cancel(self._search_job)
-        self._search_job = self.win.after(SEARCH_DELAY_MS, self.refresh)
+        self._search_job = None
 
     def _show_count(self) -> None:
         query = self.query.get().strip()
@@ -156,7 +161,7 @@ class HistoryPanel:
             self.count_label.config(text=f"{count} Deck{'' if count == 1 else 's'} – das letzte oben", fg=MUTED)
 
     def refresh(self, scroll: float = 0.0) -> None:
-        self._search_job = None
+        self._cancel_search()
         if self.closed:
             return
         query = self.query.get().strip()
@@ -272,6 +277,7 @@ class HistoryPanel:
         if self.closed:
             return
         self.closed = True
+        self._cancel_search()
         try:
             self.state = self.get_state()
         except tk.TclError:

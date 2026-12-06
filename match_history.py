@@ -263,7 +263,7 @@ class MatchWatcher:
 
     @property
     def editor_covered(self) -> bool:
-        """Liegt über dem Deck-Editor eine andere Master-Duel-View (Kartenansicht, Filter …)? Stand der letzten Prüfung."""
+        """Liegt über dem Deck-Editor eine andere Master-Duel-View (Kartenansicht, Filter …)? Letzter Stand."""
         views = self._views
         return EDITOR_VIEW in views and (views[-1] != EDITOR_VIEW or self._card_view)
 
@@ -277,7 +277,7 @@ class MatchWatcher:
     def _run(self) -> None:
         while True:
             self._wake.wait(COIN_TOSS_INTERVAL if self._views[-1:] == [COIN_TOSS_VIEW]
-                            else FAST_INTERVAL if self.fast else CHECK_INTERVAL)
+                            else FAST_INTERVAL if self.fast and not self.in_duel else CHECK_INTERVAL)
             self._wake.clear()
             if self._stop.is_set():
                 break
@@ -290,7 +290,8 @@ class MatchWatcher:
     def check(self) -> int:
         """Ein Durchgang. Returns: Anzahl neu erfasster Matches."""
         if not (self.enabled and self.connected()):
-            self._views, self._card_view = [], False   # nichts bekannt (Spiel zu, Texterkennung): kein altes "im Duell" stehen lassen
+            # nichts bekannt (Spiel zu, Texterkennung): kein altes "im Duell" stehen lassen
+            self._views, self._card_view = [], False
             return 0
         memory = self.memory()
         views = memory.open_views()
@@ -306,8 +307,9 @@ class MatchWatcher:
         if top == EDITOR_VIEW:
             try:
                 card_view = memory.card_view_open()
-            except Exception:  # Editor im Aufbau / Spiel-Update: wie "zu"
-                pass
+                clear_changed("card-view")
+            except Exception as e:  # Editor im Aufbau / Spiel-Update: wie "zu" (einmal je Fehlertext ins Log)
+                dlog_changed("card-view", f"[MATCHES] Kartenansicht nicht lesbar: {e!r}")
         if card_view != self._card_view:
             dlog(f"[MATCHES] Kartenansicht {'offen' if card_view else 'zu'}")
         self._card_view = card_view

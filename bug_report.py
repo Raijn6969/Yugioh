@@ -209,7 +209,8 @@ def diagnosis(config: dict, db=None, log_file: str = LOG_FILE, home: str = os.pa
                  f"{md_memory.last_error() or 'kein Fehler'})")
     errors = []
     try:
-        for line in read_text(log_file, 512 * 1024).splitlines():
+        # erst schwärzen, dann kürzen: sonst bliebe ein an der Schnittstelle zerschnittener Name/Pfad stehen
+        for line in hide_user(redact(read_text(log_file, 512 * 1024), names)[0], home).splitlines():
             if re.search(r"Fehler|Traceback|CRITICAL", line, re.IGNORECASE):
                 errors.append(line.strip()[:160])
     except OSError:

@@ -916,6 +916,38 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertEqual([e.id for e in history.entries], [second.id])
         self.assertIsNone(history.selected)
 
+    def test_pending_search_timer_is_cancelled_by_refresh_and_close(self):
+        self.panel.history_btn.invoke()
+        history = self.panel.history
+        self.pump(0.1)
+
+        def pending():
+            return self.root.tk.splitlist(self.root.tk.call("after", "info"))
+        history.query.set("abc")
+        job = history._search_job
+        self.assertIn(job, pending())
+        history.refresh()  # direkter Aufruf: die Verzögerung feuert nicht noch einmal
+        self.assertNotIn(job, pending())
+        history.query.set("abcd")
+        job = history._search_job
+        history.close()  # sonst "invalid command name ... refresh" nach dem Zerstören
+        self.assertNotIn(job, pending())
+
+    def test_art_failure_does_not_stop_the_other_rows(self):
+        import queue
+        import extras_panel
+        out = queue.Queue()
+        real = extras_panel.art_image
+
+        def flaky(path, size, color):
+            if path == "bad":
+                raise MemoryError("zu groß")
+            return real(None, size, color)
+        with mock.patch.object(extras_panel, "art_image", flaky), mock.patch.object(extras_panel, "dlog") as log:
+            extras_panel._prepare_art([("1", "bad", "#fff"), ("2", "ok", "#fff")], 16, out, threading.Event())
+        self.assertEqual(out.get_nowait()[0], "2")
+        self.assertIn("Kartenbild 1", log.call_args.args[0])
+
     def test_back_button_returns_to_history_with_selection(self):
         import extras_panel
         for i in range(30):

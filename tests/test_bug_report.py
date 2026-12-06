@@ -260,7 +260,11 @@ class DiagnosisTest(unittest.TestCase):
             with open(log, "w", encoding="utf-8") as f:
                 f.write(log_text)
             db = SimpleNamespace(opponent_names=lambda: ["Zorbax"], win_stats=lambda: SimpleNamespace(matches=42))
-            with mock.patch("md_layout.md_frame", return_value=frame),                     mock.patch.object(br.win_api, "screen_size", return_value=(1920, 1080)),                     mock.patch("autostart.is_enabled", return_value=True),                     mock.patch("md_memory.structure_missing", return_value=None),                     mock.patch("md_memory.is_ready", return_value=True):
+            with mock.patch("md_layout.md_frame", return_value=frame), \
+                    mock.patch.object(br.win_api, "screen_size", return_value=(1920, 1080)), \
+                    mock.patch("autostart.is_enabled", return_value=True), \
+                    mock.patch("md_memory.structure_missing", return_value=None), \
+                    mock.patch("md_memory.is_ready", return_value=True):
                 return br.diagnosis(self.CONFIG, db, log, home="C:\\Users\\Raijn", **kwargs)
 
     def test_fields_and_redaction(self):
@@ -272,6 +276,14 @@ class DiagnosisTest(unittest.TestCase):
         self.assertEqual(text.count("Traceback a"), 3)  # nur die letzten 3
         self.assertNotIn("Zorbax", text)
         self.assertNotIn("Raijn", text)
+
+    def test_names_and_paths_cut_by_the_line_limit_are_redacted_first(self):
+        # Name/Pfad liegt an der 160-Zeichen-Grenze: erst schwärzen, dann kürzen
+        name = "Fehler " + "x" * 150 + " Zorbax\n"  # Name beginnt bei Zeichen 158
+        path = "Fehler " + "x" * 140 + " C:\\Users\\Raijn\\a\n"  # Benutzername beginnt bei Zeichen 157
+        text = self.run_diagnosis(name + path)
+        self.assertNotIn("Zo", text)
+        self.assertNotIn("Rai", text)
 
     def test_fullscreen_and_no_game(self):
         self.assertIn("(Vollbild)", self.run_diagnosis("", frame=Frame(0, 0, 1920, 1080)))
@@ -285,7 +297,8 @@ class CopyDiagnosisTest(unittest.TestCase):
         shown, notes = [], []
         app = SimpleNamespace(config={}, _stats_db=lambda: None, update_status=lambda t, c: shown.append(t),
                               tray=SimpleNamespace(notify=lambda text, title: notes.append(text)))
-        with mock.patch.object(Overlay.pyperclip, "copy") as copy,                 mock.patch.object(Overlay.bug_report, "diagnosis", return_value="Diagnose-Text"):
+        with mock.patch.object(Overlay.pyperclip, "copy") as copy, \
+                mock.patch.object(Overlay.bug_report, "diagnosis", return_value="Diagnose-Text"):
             Overlay.MasterDuelImporter._copy_diagnosis(app)
         copy.assert_called_once_with("Diagnose-Text")
         self.assertEqual(notes, ["Diagnose kopiert – in Discord einfügen"])

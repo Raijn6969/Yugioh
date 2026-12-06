@@ -616,7 +616,8 @@ class MasterDuelImporter:
             md_in_front and (self.is_running or (self.editor_watch.visible is not False
                                                  and not self.match_watch.editor_covered)))
         if self._hidden_by_x and not (self.is_running or self.updates.running):
-            self._hidden_by_x = show  # erst nach einer Pause ohne Overlay (Editor verlassen) wieder zeigen
+            # erst nach einer Pause ohne Overlay (Editor verlassen) wieder zeigen; Kartenansicht darüber ist keine
+            self._hidden_by_x = show or self.match_watch.editor_covered
             return False
         return show
 

@@ -553,6 +553,26 @@ class MatchWatcherTest(unittest.TestCase):
                          ["[MATCHES] Kartenansicht offen", "[MATCHES] Kartenansicht zu"])
         self.assertFalse(self.watcher.editor_covered)
 
+    def test_unreadable_card_view_counts_as_closed_and_is_logged_once(self):
+        editor = ["HomeViewController", mh.EDITOR_VIEW]
+        self.memory.card_view_open = mock.Mock(side_effect=KeyError("mainViewActivated"))
+        with mock.patch.object(mh, "dlog_changed") as log:
+            self.step(editor)
+            self.step(editor)
+        self.assertFalse(self.watcher.editor_covered)
+        self.assertEqual([c.args[1] for c in log.call_args_list], ["[MATCHES] Kartenansicht nicht lesbar: "
+                                                                  "KeyError('mainViewActivated')"] * 2)
+
+    def test_fast_interval_is_not_used_in_a_duel(self):
+        waits = []
+        self.watcher._wake = mock.Mock(wait=waits.append)
+        self.watcher._stop = mock.Mock(is_set=lambda: len(waits) > 1)
+        self.watcher.fast = True
+        self.memory.views = ["HomeViewController", "DuelClient"]
+        self.watcher.check()
+        self.watcher._run()
+        self.assertEqual(waits[0], mh.CHECK_INTERVAL)  # im Duell nicht öfter als sonst lesen
+
     def test_logs_windows_above_the_duel_once_per_change(self):
         menu = ["HomeViewController", "ColosseumViewController"]
         with mock.patch.object(mh, "dlog") as log:

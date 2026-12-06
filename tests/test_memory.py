@@ -110,6 +110,20 @@ class DeckEditorMemoryTest(unittest.TestCase):
         self.assertEqual(self.memory.shown_name(), "Ash Blossom & Joyous Spring")
 
 
+class CardViewOpenTest(unittest.TestCase):
+    def test_reads_only_the_one_byte_and_closed_means_card_view(self):
+        reads = []
+        reader = mock.Mock(read=lambda addr, size: reads.append((addr, size)) or bytes([flag[0]]))
+        fields = mock.Mock(return_value={"mainViewActivated": 0x1D0})
+        memory = md_memory.DeckEditorMemory(reader, mock.Mock(fields=fields), klass=0x100)
+        memory.editor, memory.alive = 0x1000, lambda: True
+        flag = [1]
+        self.assertFalse(memory.card_view_open())  # Editor aktiv: keine Kartenansicht
+        flag[0] = 0
+        self.assertTrue(memory.card_view_open())
+        self.assertEqual(reads, [(0x11D0, 1)] * 2)
+
+
 class FakeLogIl2Cpp:
     """Klassen des Duell-Protokolls (DuelClient, DuelLogController, Listen, Wörterbuch)."""
 

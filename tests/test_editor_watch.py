@@ -123,11 +123,11 @@ class GraceAfterFocusTest(unittest.TestCase):
 
 
 class ShouldShowTest(unittest.TestCase):
-    def decide(self, own, md, editor, running=False, updating=False, covered=False):
-        fake = type("App", (), {})()
+    def decide(self, own, md, editor, running=False, updating=False, covered=False, hidden_by_x=False, fake=None):
+        fake = fake or type("App", (), {})()
         fake.is_running = running
         fake.updates = type("U", (), {"running": updating})()
-        fake._hidden_by_x = False
+        fake._hidden_by_x = hidden_by_x
         fake.editor_watch = type("W", (), {"visible": editor})()
         fake.match_watch = type("M", (), {"editor_covered": covered})()
         import Overlay
@@ -144,6 +144,13 @@ class ShouldShowTest(unittest.TestCase):
         self.assertTrue(self.decide(own=False, md=True, editor=True, covered=True, running=True))
         # Update lädt: Fortschritt zeigen
         self.assertTrue(self.decide(own=False, md=False, editor=False, updating=True))
+
+    def test_hidden_by_x_survives_a_card_view_but_not_leaving_the_editor(self):
+        app = type("App", (), {})()
+        self.assertFalse(self.decide(own=False, md=True, editor=True, covered=True, hidden_by_x=True, fake=app))
+        self.assertTrue(app._hidden_by_x)    # Kartenansicht ist keine Pause: nach dem Schließen weiter versteckt
+        self.assertFalse(self.decide(own=False, md=True, editor=False, hidden_by_x=True, fake=app))
+        self.assertFalse(app._hidden_by_x)   # Editor verlassen: danach wieder sichtbar
 
 
 if __name__ == "__main__":

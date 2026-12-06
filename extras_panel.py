@@ -41,7 +41,7 @@ from card_stats import CardInfo, CardStatsDB
 from dark_scrollbar import DarkScrollbar, bind_wheel
 from options_popup import OptionsPopup
 from deck_analysis import DeckAnalysis, DeckEntry, DeckWatcher, current_changes, slot_at, slot_rect
-from debug_log import clear_changed, dlog_changed
+from debug_log import clear_changed, dlog, dlog_changed
 from deck_export import DeckScan
 from draw_odds import HAND_FIRST, HAND_SECOND, p_at_least
 from hover_card import ANALYSIS_TIME, HoverCard, HoverContent, HoverRow
@@ -96,7 +96,10 @@ def _prepare_art(jobs: list, size: int, out: "queue.Queue", stop: threading.Even
     for key, path, color in jobs:
         if stop.is_set():
             return
-        out.put((key, color, art_image(path, size, color)))
+        try:
+            out.put((key, color, art_image(path, size, color)))
+        except Exception as e:  # ein kaputtes Bild darf die übrigen nicht aufhalten
+            dlog(f"[DECK-FENSTER] Kartenbild {key} nicht vorbereitet: {e}")
 
 
 def art_image(path: Optional[str], size: int, color: str) -> Image.Image:
