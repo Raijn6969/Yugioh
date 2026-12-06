@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 import deck_export
+import import_constants
 import import_engine as ie
 import resume_state
 from deck_counter import DeckCounter
@@ -149,9 +150,9 @@ class PauseAfterInsertTest(unittest.TestCase):
         return round(slept[0], 4)
 
     def test_shorter_only_when_deck_count_confirmed(self):
-        self.assertEqual(self.pause(False), ie.POST_ADD_PAUSE)
-        self.assertEqual(self.pause(True), ie.POST_ADD_PAUSE_CONFIRMED)
-        self.assertEqual(self.pause(True, "slow"), round(ie.POST_ADD_PAUSE_CONFIRMED * 1.5, 4))
+        self.assertEqual(self.pause(False), import_constants.POST_ADD_PAUSE)
+        self.assertEqual(self.pause(True), import_constants.POST_ADD_PAUSE_CONFIRMED)
+        self.assertEqual(self.pause(True, "slow"), round(import_constants.POST_ADD_PAUSE_CONFIRMED * 1.5, 4))
 
 
 class LagDetectionTest(unittest.TestCase):

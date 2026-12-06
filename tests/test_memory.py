@@ -8,6 +8,8 @@ import unittest
 from unittest import mock
 
 import import_engine as ie
+import import_constants
+import import_grid
 import import_memory
 import md_memory
 from md_memory import ListScroll, SearchEntry
@@ -369,7 +371,7 @@ class FakeGame:
         self.names = dict(self.NAMES)
         self.position, self.notches = 0.0, 0  # Scroll-Stand der Kartenliste (wie im Spiel: 143 je Reihe)
         # Scroll-Leiste: wo sie wirklich liegt (Test-Raster: FIRST_CARD 100/100, Abstand 88/140)
-        self.bar_x, self.bar_top, self.bar_clicks = 100 + round(ie.SCROLLBAR_X * 88), 100 + ie.SCROLLBAR_TOP * 140, 0
+        self.bar_x, self.bar_top, self.bar_clicks = 100 + round(import_constants.SCROLLBAR_X * 88), 100 + import_constants.SCROLLBAR_TOP * 140, 0
         self.list_address = 0x1000  # das Spiel tauscht nach jeder Suche die Ergebnisliste
         core._type_search_term = lambda automator, term: self.search(term)
         FakeGame.current = self
@@ -424,7 +426,7 @@ class FakeGame:
         scroll = self.list_scroll()
         if abs(x - self.bar_x) <= 4 and scroll.maximum:
             # Klick auf die Scroll-Leiste: Griff springt mit der Mitte dorthin
-            length = ie.SCROLLBAR_LENGTH * 140
+            length = import_constants.SCROLLBAR_LENGTH * 140
             handle = length * 684.0 / (scroll.maximum + 684.0)
             f = (y - self.bar_top - handle / 2) / (length - handle)
             self.position = min(max(0.0, f * scroll.maximum), scroll.maximum)
@@ -561,7 +563,7 @@ class DirectJumpTest(unittest.TestCase):
         dark = ie.DeckCard("1", "Dark Contract with the Eternal Darkness", 1)
         core, game = memory_core({"d/d": [1] * 113 + [12982, 1]}, [(dark, 12982)])
         core.config["FIRST_CARD"] = [1370, 379]  # dein Raster (1920×1080): Platz 113 liegt unter dem Bildrand
-        game.bar_x, game.bar_top = 1370 + round(ie.SCROLLBAR_X * 88), 379 + ie.SCROLLBAR_TOP * 140
+        game.bar_x, game.bar_top = 1370 + round(import_constants.SCROLLBAR_X * 88), 379 + import_constants.SCROLLBAR_TOP * 140
         game.search("d/d")
         game.submit()
         game.position = 1864.0
@@ -715,7 +717,7 @@ class SearchTermTest(unittest.TestCase):
 
     def test_typed_text_has_no_angle_brackets(self):
         core = make_core()
-        with mock.patch.object(ie, "type_card_name") as typed:
+        with mock.patch.object(import_grid, "type_card_name") as typed:
             core._begin_search(mock.Mock(), "Maliss <P> Dormouse")
         self.assertEqual(typed.call_args.args[1], "Dormouse")
         self.assertEqual(core._search_term, "dormouse")

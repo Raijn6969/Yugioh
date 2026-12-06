@@ -3,7 +3,7 @@
 import unittest
 
 from tests.fakes import load_golden, make_core
-import import_engine as ie
+import import_constants
 from card_engine import CardMatcher
 from match_validator import MatchValidator
 from utils import clean_text
@@ -91,9 +91,9 @@ class KnightNightTest(unittest.TestCase):
 
 class HelperTest(unittest.TestCase):
     def test_common_prefix_len_ignores_leading_l(self):
-        self.assertEqual(ie.common_prefix_len("swordsoulsinistersov", "lswordsoulsinistar3b"), (15, 19))
-        self.assertEqual(ie.common_prefix_len("stellarwindwolfrayet", "stellarwindwoltraw"), (14, 18))
-        self.assertEqual(ie.common_prefix_len("abc", ""), (0, 0))
+        self.assertEqual(import_constants.common_prefix_len("swordsoulsinistersov", "lswordsoulsinistar3b"), (15, 19))
+        self.assertEqual(import_constants.common_prefix_len("stellarwindwolfrayet", "stellarwindwoltraw"), (14, 18))
+        self.assertEqual(import_constants.common_prefix_len("abc", ""), (0, 0))
 
     def test_number_card_overrule(self):
         cases = [
@@ -107,7 +107,7 @@ class HelperTest(unittest.TestCase):
         ]
         for target, ocr, expected in cases:
             with self.subTest(ocr=ocr):
-                self.assertEqual(ie.number_card_overrule(target, ocr), expected)
+                self.assertEqual(import_constants.number_card_overrule(target, ocr), expected)
 
 
 class ArchetypeConfigFileTest(unittest.TestCase):
