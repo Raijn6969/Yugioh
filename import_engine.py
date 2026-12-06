@@ -149,20 +149,22 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
         except Exception as e:
             dlog(f"[ZWISCHENABLAGE] Konnte nicht wiederhergestellt werden: {e}")
 
-    def _run_import(self):
+    def _prepare_import(self):
+        """Deck-Code lesen, Start prüfen, Namen auflösen, Speicher-Modus vorbereiten.
+        Returns: (Zähler der Deck-Code-IDs, Karten, Passcode → Name) oder None, wenn schon abgebrochen wurde."""
         try:
             card_ids = self.preset_ids if self.preset_ids is not None else parse_clipboard()
         except DeckCodeError as e:
             self.status_callback("Fehler: Deck-Code beschädigt!", BAD)
             self.finish_callback(success=False, has_errors=True, failed_cards=[],
                                  message=f"{e}\n\nBitte den Deck-Code neu kopieren und erneut starten.")
-            return
+            return None
         if not card_ids:
             self.status_callback("Fehler: Kein YDKE/YDK!", BAD)
             self.finish_callback(success=False, has_errors=True, failed_cards=[],
                                  message="Kein Deck-Code in der Zwischenablage. Bitte einen YDKE-Link "
                                          "oder eine YDK-Liste kopieren und erneut starten.")
-            return
+            return None
         self._card_ids = card_ids
 
         # ── Prüfung vor dem Start: lieber klar abbrechen als blind falsch klicken ──
@@ -171,7 +173,7 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
             dlog(f"[CHECK] Abbruch vor dem Start: {problem}")
             self.status_callback("Start nicht möglich", BAD)
             self.finish_callback(success=False, has_errors=True, failed_cards=[], message=problem)
-            return
+            return None
 
         original_counts = Counter(card_ids)
         cards_ready, id_to_name_map = self._resolve_card_names(original_counts, self.config.get("LANGUAGE", "en"))
@@ -182,6 +184,13 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
         self.card_db = self._load_card_db()
         if self.use_memory:
             self._setup_memory(cards_ready, id_to_name_map)
+        return original_counts, cards_ready, id_to_name_map
+
+    def _run_import(self):
+        prepared = self._prepare_import()
+        if prepared is None:
+            return
+        original_counts, cards_ready, id_to_name_map = prepared
 
         done = dict(self.resume["done"]) if self.resume else {}
         self._progress = dict(done)
@@ -211,16 +220,7 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
         remaining = [c for c in cards_ready if c.cid not in done]
         self._open_pool = remaining  # Karten, die bei jeder Suche nebenbei eingefügt werden dürfen
         last_added_ocr_clean = ""
-        failed: List[DeckCard] = []
-
-        # Batch-Gruppen vor dem Loop berechnen
         batch_groups = self._compute_batch_groups(remaining)
-        cid_to_batch_prefix: Dict[str, str] = {}
-        for prefix, group in batch_groups.items():
-            for c, _, _ in group:
-                cid_to_batch_prefix[c] = prefix
-        batch_done_cids: set = set()
-        batch_triggered: set = set()
 
         if batch_groups:
             dlog(f"[BATCH-PLAN] {len(batch_groups)} Archetype-Gruppen erkannt:")
@@ -241,80 +241,10 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
 
             dlog(f"[INIT] Start-Sicherheits-Scan auf Slot 00 registriert: '{last_seen_slot_00}'")
 
-            for i, card in enumerate(remaining):
-                cid, raw_name, amount = card
-                clean_name = sanitize_name(raw_name)
-
-                # ── BATCH: Bereits via Archetype-Scan gefunden ──
-                if cid in batch_done_cids:
-                    self.status_callback(f"-> {clean_name[:15]} [BATCH✓]", GOOD)
-                    dlog(f"\n[BATCH SKIP] '{clean_name}' wurde bereits im Batch-Scan gefunden.")
-                    continue
-                # ── Schon bei der Suche nach einer anderen Karte nebenbei eingefügt ──
-                if cid in self._progress:
-                    self.status_callback(f"-> {clean_name[:15]} [✓]", GOOD)
-                    dlog(f"\n[NEBENBEI SKIP] '{clean_name}' wurde schon bei einer anderen Suche eingefügt.")
-                    continue
-
-                # ── BATCH: Erste Karte dieser Gruppe → Batch-Scan auslösen ──
-                prefix = cid_to_batch_prefix.get(cid)
-                if prefix and prefix not in batch_triggered:
-                    batch_triggered.add(prefix)
-                    group = [g for g in batch_groups[prefix] if g[0] not in self._progress]
-                    if self.memory is not None:
-                        # Speicher-Modus: eine Suche, dann jede sichtbare Deck-Karte direkt anklicken.
-                        # Was dabei nicht sichtbar war, wird unten einzeln gesucht.
-                        batch_done_cids.update(self._memory_batch(automator, prefix, successfully_added))
-                    else:
-                        self.status_callback(f"[BATCH] {prefix[:12]}...", "magenta")
-
-                        # Opportunistic: alle noch offenen Karten außerhalb der Gruppe.
-                        # Der Batch kann diese direkt einfügen, falls sie in den Such-Ergebnissen
-                        # sichtbar sind (z.B. Mirror Swordknight im Chimera-Batch).
-                        opportunistic_cards = self._open_cards(exclude={c for c, _, _ in group})
-
-                        found_in_batch, batch_slot0 = self._batch_scan_for_archetype(
-                            sct, automator, prefix, group, successfully_added,
-                            last_seen_slot_00=last_seen_slot_00,
-                            opportunistic_cards=opportunistic_cards
-                        )
-                        batch_done_cids.update(found_in_batch)
-                        # last_seen_slot_00 aktualisieren, damit Folge-Einzel-Scans korrekt synchen
-                        if batch_slot0:
-                            last_seen_slot_00 = batch_slot0
-                        not_found_in_batch = [c for c, _, _ in group if c not in found_in_batch]
-                        if not_found_in_batch:
-                            dlog(f"    [BATCH] {len(not_found_in_batch)} Karten fallen auf Einzel-Scan zurück.")
-                    if cid in batch_done_cids or cid in self._progress:
-                        continue
-                    # Aktuelle Karte NICHT im Batch → einzeln suchen
-
-                found = self._memory_search_card(automator, card, successfully_added) if self.memory else None
-                if found is None:  # normaler Ablauf (ohne Speicher oder Karte nicht direkt erreichbar)
-                    found, last_seen_slot_00, last_added_ocr_clean = self._search_single_card(
-                        sct, automator, card, successfully_added, last_seen_slot_00, last_added_ocr_clean)
-                if not found:
-                    failed.append(card)
-
-            # ── Zweiter Durchgang: nicht gefundene Karten mit langsamem Tempo erneut suchen.
-            # Sicher, weil diese Karten nachweislich nie angeklickt wurden (keine Kopie zu viel).
-            # Inzwischen nebenbei bei einer anderen Suche eingefügte Karten fallen heraus.
-            failed = [c for c in failed if c.cid not in self._progress and c.cid not in self._zero_hits]
-            if failed:
-                dlog(f"\n[NACHLAUF] {len(failed)} Karte(n) nicht gefunden → zweiter Versuch mit "
-                     f"langsamem Tempo (×{SECOND_PASS_SPEED}).")
-                self.status_callback("Zweiter Durchgang...", WARN)
-                normal_mult = self.speed_mult
-                self.speed_mult = max(self.speed_mult, SECOND_PASS_SPEED)
-                recovered = 0
-                for card in failed:
-                    found, last_seen_slot_00, last_added_ocr_clean = self._search_single_card(
-                        sct, automator, card, successfully_added, last_seen_slot_00, last_added_ocr_clean)
-                    recovered += bool(found)
-                self.speed_mult = normal_mult
-                dlog(f"[NACHLAUF] {recovered} von {len(failed)} Karte(n) nachgeholt.")
-                if recovered:
-                    self.notes.append(f"{recovered} Karte(n) wurden im zweiten Durchgang nachgeholt.")
+            failed, last_seen_slot_00, last_added_ocr_clean = self._main_pass(
+                sct, automator, remaining, batch_groups, successfully_added, last_seen_slot_00, last_added_ocr_clean)
+            last_seen_slot_00, last_added_ocr_clean = self._retry_failed(
+                sct, automator, failed, successfully_added, last_seen_slot_00, last_added_ocr_clean)
 
             if self._zero_hits:
                 self.notes.append(
@@ -325,6 +255,101 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
             # ── Kontrolle: Deck wie beim Export lesen und mit dem Deck-Code vergleichen ──
             check = self._final_deck_check(sct, automator, cards_ready, last_seen_slot_00, last_added_ocr_clean)
 
+        self._finish_import(check, original_counts, id_to_name_map, successfully_added, import_t0)
+
+    def _main_pass(self, sct, automator, remaining, batch_groups, successfully_added, last_seen_slot_00,
+                   last_added_ocr_clean):
+        """Hauptdurchlauf: jede Karte per Batch, Speicher oder Einzelsuche einfügen.
+        Returns: (nicht gefundene Karten, last_seen_slot_00, last_added_ocr_clean)."""
+        failed: List[DeckCard] = []
+        cid_to_batch_prefix: Dict[str, str] = {}
+        for prefix, group in batch_groups.items():
+            for c, _, _ in group:
+                cid_to_batch_prefix[c] = prefix
+        batch_done_cids: set = set()
+        batch_triggered: set = set()
+
+        for i, card in enumerate(remaining):
+            cid, raw_name, amount = card
+            clean_name = sanitize_name(raw_name)
+
+            # ── BATCH: Bereits via Archetype-Scan gefunden ──
+            if cid in batch_done_cids:
+                self.status_callback(f"-> {clean_name[:15]} [BATCH✓]", GOOD)
+                dlog(f"\n[BATCH SKIP] '{clean_name}' wurde bereits im Batch-Scan gefunden.")
+                continue
+            # ── Schon bei der Suche nach einer anderen Karte nebenbei eingefügt ──
+            if cid in self._progress:
+                self.status_callback(f"-> {clean_name[:15]} [✓]", GOOD)
+                dlog(f"\n[NEBENBEI SKIP] '{clean_name}' wurde schon bei einer anderen Suche eingefügt.")
+                continue
+
+            # ── BATCH: Erste Karte dieser Gruppe → Batch-Scan auslösen ──
+            prefix = cid_to_batch_prefix.get(cid)
+            if prefix and prefix not in batch_triggered:
+                batch_triggered.add(prefix)
+                group = [g for g in batch_groups[prefix] if g[0] not in self._progress]
+                if self.memory is not None:
+                    # Speicher-Modus: eine Suche, dann jede sichtbare Deck-Karte direkt anklicken.
+                    # Was dabei nicht sichtbar war, wird unten einzeln gesucht.
+                    batch_done_cids.update(self._memory_batch(automator, prefix, successfully_added))
+                else:
+                    self.status_callback(f"[BATCH] {prefix[:12]}...", "magenta")
+
+                    # Opportunistic: alle noch offenen Karten außerhalb der Gruppe.
+                    # Der Batch kann diese direkt einfügen, falls sie in den Such-Ergebnissen
+                    # sichtbar sind (z.B. Mirror Swordknight im Chimera-Batch).
+                    opportunistic_cards = self._open_cards(exclude={c for c, _, _ in group})
+
+                    found_in_batch, batch_slot0 = self._batch_scan_for_archetype(
+                        sct, automator, prefix, group, successfully_added,
+                        last_seen_slot_00=last_seen_slot_00,
+                        opportunistic_cards=opportunistic_cards
+                    )
+                    batch_done_cids.update(found_in_batch)
+                    # last_seen_slot_00 aktualisieren, damit Folge-Einzel-Scans korrekt synchen
+                    if batch_slot0:
+                        last_seen_slot_00 = batch_slot0
+                    not_found_in_batch = [c for c, _, _ in group if c not in found_in_batch]
+                    if not_found_in_batch:
+                        dlog(f"    [BATCH] {len(not_found_in_batch)} Karten fallen auf Einzel-Scan zurück.")
+                if cid in batch_done_cids or cid in self._progress:
+                    continue
+                # Aktuelle Karte NICHT im Batch → einzeln suchen
+
+            found = self._memory_search_card(automator, card, successfully_added) if self.memory else None
+            if found is None:  # normaler Ablauf (ohne Speicher oder Karte nicht direkt erreichbar)
+                found, last_seen_slot_00, last_added_ocr_clean = self._search_single_card(
+                    sct, automator, card, successfully_added, last_seen_slot_00, last_added_ocr_clean)
+            if not found:
+                failed.append(card)
+        return failed, last_seen_slot_00, last_added_ocr_clean
+
+    def _retry_failed(self, sct, automator, failed, successfully_added, last_seen_slot_00, last_added_ocr_clean):
+        """Zweiter Durchgang. Returns: (last_seen_slot_00, last_added_ocr_clean)."""
+        # ── Zweiter Durchgang: nicht gefundene Karten mit langsamem Tempo erneut suchen.
+        # Sicher, weil diese Karten nachweislich nie angeklickt wurden (keine Kopie zu viel).
+        # Inzwischen nebenbei bei einer anderen Suche eingefügte Karten fallen heraus.
+        failed = [c for c in failed if c.cid not in self._progress and c.cid not in self._zero_hits]
+        if failed:
+            dlog(f"\n[NACHLAUF] {len(failed)} Karte(n) nicht gefunden → zweiter Versuch mit "
+                 f"langsamem Tempo (×{SECOND_PASS_SPEED}).")
+            self.status_callback("Zweiter Durchgang...", WARN)
+            normal_mult = self.speed_mult
+            self.speed_mult = max(self.speed_mult, SECOND_PASS_SPEED)
+            recovered = 0
+            for card in failed:
+                found, last_seen_slot_00, last_added_ocr_clean = self._search_single_card(
+                    sct, automator, card, successfully_added, last_seen_slot_00, last_added_ocr_clean)
+                recovered += bool(found)
+            self.speed_mult = normal_mult
+            dlog(f"[NACHLAUF] {recovered} von {len(failed)} Karte(n) nachgeholt.")
+            if recovered:
+                self.notes.append(f"{recovered} Karte(n) wurden im zweiten Durchgang nachgeholt.")
+        return last_seen_slot_00, last_added_ocr_clean
+
+    def _finish_import(self, check, original_counts, id_to_name_map, successfully_added, import_t0):
+        """Abschluss: Buchführung, Hinweise, Fortschritt löschen, Ergebnis melden."""
         has_errors, popup_failed_cards = self._write_final_audit(
             original_counts, id_to_name_map, successfully_added
         )
@@ -351,7 +376,6 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
             resume_state.clear_progress()
         self.finish_callback(success=True, has_errors=has_errors, failed_cards=popup_failed_cards,
                              notes=self.notes, scan=self.final_scan)
-
 
     # =====================================================================
     # SELBSTHEILUNG: Start-Prüfung, Tempo-Anpassung, Deck-Prüfung, Fortsetzen
