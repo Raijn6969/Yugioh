@@ -507,7 +507,7 @@ class MemoryMixin:
             memory.find_editor()
             self.memory, self._kid_names, self._kid_passcodes, self._deck_kids = memory, names, passcodes, kids
             self._card_aliases, self._stats_db = aliases, db
-            self.card_types = {}  # Einfügen wird über den Speicher geprüft, nicht über die Kartenzahl (Texterkennung)
+            self.card_types = {}  # Einfügen wird über den Speicher geprüft, nicht per Kartenzahl
             dlog(f"[SPEICHER] Aktiv: Deck-Editor gefunden ({time.perf_counter() - t0:.2f}s). Karten werden per "
                  f"ID aus dem Speicher gelesen statt per Texterkennung.")
         except Exception as e:

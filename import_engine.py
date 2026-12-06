@@ -106,7 +106,7 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
         self._unnamed: set = set()                 # Konami-IDs ohne lesbaren Namen (nicht erneut anklicken)
         self._scrollbar_ok: Optional[bool] = None  # Springt ein Klick auf die Scroll-Leiste? (None = ungeprüft)
         self._stats_db = None                      # CardStatsDB, merkt gelernte Artworks für spätere Importe
-        self.final_scan = None            # Deck, wie es die Kontrolle am Ende gelesen hat (DeckScan, fürs Deck-Fenster)
+        self.final_scan = None            # Deck am Ende der Kontrolle (DeckScan, fürs Deck-Fenster)
 
     def execute_import(self):
         dlog(f"\n===== Import {time.strftime('%H:%M:%S')} | MD DECK IMPORTER {APP_VERSION} =====")
