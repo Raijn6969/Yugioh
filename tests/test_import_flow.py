@@ -11,6 +11,7 @@ from collections import Counter
 from unittest import mock
 
 import debug_log
+import import_check
 import import_engine as ie
 import resume_state
 from utils import clean_text, sanitize_name
@@ -190,7 +191,7 @@ class ImportFlowTest(unittest.TestCase):
                 mock.patch.object(ie, "fetch_card_names", return_value={c: n for c, (n, _, _) in deck.items()}), \
                 mock.patch.object(ie, "fetch_card_types", return_value={c: t for c, (_, _, t) in deck.items()}), \
                 mock.patch.object(ie, "WindowAutomator", lambda config: FakeAutomator(game)), \
-                mock.patch.object(ie, "DeckCounter", make_fake_counter(game)), \
+                mock.patch.object(import_check, "DeckCounter", make_fake_counter(game)), \
                 mock.patch.object(ie, "load_card_db", return_value=card_db) if card_db else \
                 mock.patch.object(ie, "load_card_db", side_effect=RuntimeError("offline")), \
                 mock.patch.object(ie, "pyperclip", clipboard), \

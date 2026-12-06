@@ -5,7 +5,7 @@ import unittest
 from collections import Counter
 from unittest import mock
 
-import import_engine as ie
+import import_check
 from calibration import CalibrationWizard
 from tests.fakes import make_core
 from utils import clean_text
@@ -20,7 +20,7 @@ class FinalAuditTest(unittest.TestCase):
     def audit(self, counts, names, items):
         core = make_core()
         lines = []
-        with mock.patch.object(ie, "dlog", lines.append):
+        with mock.patch.object(import_check, "dlog", lines.append):
             has_errors, popup = core._write_final_audit(Counter(counts), names, items)
         return has_errors, popup, "\n".join(lines)
 
