@@ -562,7 +562,8 @@ class MasterDuelImporter:
                         self.root.wm_attributes("-alpha", 0.0)  # Verstecken!
                         self.is_visible = False
                         dlog(f"[UI] ausgeblendet: {self._hide_reason(md_active)}")
-                self.match_watch.fast = self.is_visible
+                # Kartenansicht über dem Editor: schnell bleiben, damit das Wiedereinblenden nicht träge wirkt
+                self.match_watch.fast = self.is_visible or (md_active and self.match_watch.editor_covered)
                 if self.extras:
                     self.extras.set_visible(self.is_visible)
         except Exception as e:

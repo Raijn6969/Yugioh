@@ -511,12 +511,12 @@ class MatchWatcherTest(unittest.TestCase):
         self.watcher.enabled = True
         stop = threading.Event()
         shown = [True]
-        hide_delays = []
+        hide_delays, show_delays = [], []
 
         def focus_loop():  # wie Overlay._check_window_focus: alle 20 ms sichtbar = nicht verdeckt
             while not stop.wait(0.02):
                 shown[0] = not self.watcher.editor_covered
-                self.watcher.fast = shown[0]
+                self.watcher.fast = shown[0] or self.watcher.editor_covered  # wie Overlay
 
         with mock.patch.object(mh, "FAST_INTERVAL", 0.02), mock.patch.object(mh, "CHECK_INTERVAL", 1.0),                 mock.patch.object(mh, "dlog"):
             threading.Thread(target=focus_loop, daemon=True).start()
@@ -529,12 +529,15 @@ class MatchWatcherTest(unittest.TestCase):
                     time.sleep(0.005)
                 hide_delays.append(time.monotonic() - opened)
                 self.memory.card_view = False
-                while not shown[0] and time.monotonic() - opened < 4:
+                closed = time.monotonic()
+                while not shown[0] and time.monotonic() - closed < 4:
                     time.sleep(0.005)
+                show_delays.append(time.monotonic() - closed)
                 time.sleep(0.05)  # kurz nach dem Wiederzeigen öffnet der Nutzer die nächste Karte
             stop.set()
             self.watcher.stop()
         self.assertLess(max(hide_delays), 0.5, hide_delays)
+        self.assertLess(max(show_delays), 0.5, show_delays)
 
     def test_card_view_in_the_editor_covers_it_and_is_logged_per_change(self):
         editor = ["HomeViewController", mh.EDITOR_VIEW]
