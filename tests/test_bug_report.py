@@ -14,6 +14,7 @@ import Overlay
 import replay_recorder as rr
 import tray
 from card_stats import CardStatsDB
+from md_layout import Frame
 
 DUEL = {"MyID": 0, "FirstPlayer": 0, "time": 1791623726, "did": 1, "name": ["Raijn", "WXGY"],
         "Deck": [{"Main": {"CardIds": [22116]}, "Extra": {"CardIds": []}},
@@ -249,6 +250,48 @@ class OverlayReportTest(unittest.TestCase):
         self.assertIn("kein Zugriff", log.call_args.args[1])
 
 
+class DiagnosisTest(unittest.TestCase):
+    CONFIG = {"READ_METHOD": "memory", "SPEED_PROFILE": "slow", "CALIBRATED_SIZE": [1600, 900],
+              "CALIBRATED_ORIGIN": [10, 20]}
+
+    def run_diagnosis(self, log_text, frame=Frame(0, 0, 1600, 900), **kwargs):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = os.path.join(tmp, "md_debug.log")
+            with open(log, "w", encoding="utf-8") as f:
+                f.write(log_text)
+            db = SimpleNamespace(opponent_names=lambda: ["Zorbax"], win_stats=lambda: SimpleNamespace(matches=42))
+            with mock.patch("md_layout.md_frame", return_value=frame),                     mock.patch.object(br.win_api, "screen_size", return_value=(1920, 1080)),                     mock.patch("autostart.is_enabled", return_value=True),                     mock.patch("md_memory.structure_missing", return_value=None),                     mock.patch("md_memory.is_ready", return_value=True):
+                return br.diagnosis(self.CONFIG, db, log, home="C:\\Users\\Raijn", **kwargs)
+
+    def test_fields_and_redaction(self):
+        text = self.run_diagnosis("ok\nFehler gegen Zorbax in C:\\Users\\Raijn\\x\n" + "Traceback a\n" * 4)
+        for part in ("MD Importer", "Windows:", "Bildschirm:", "Master Duel läuft, Spielbereich 1600×900 (Fenster)",
+                     "Lesemethode: Speicher, Speicher-Status: verbunden", "Tempo: slow",
+                     "Kalibrierung: [1600, 900], Ursprung [10, 20]", "Autostart: an", "Matches in der DB: 42"):
+            self.assertIn(part, text)
+        self.assertEqual(text.count("Traceback a"), 3)  # nur die letzten 3
+        self.assertNotIn("Zorbax", text)
+        self.assertNotIn("Raijn", text)
+
+    def test_fullscreen_and_no_game(self):
+        self.assertIn("(Vollbild)", self.run_diagnosis("", frame=Frame(0, 0, 1920, 1080)))
+        text = self.run_diagnosis("", frame=None)
+        self.assertIn("läuft nicht", text)
+        self.assertIn("(keine)", text)
+
+
+class CopyDiagnosisTest(unittest.TestCase):
+    def test_copies_to_mocked_clipboard_and_confirms(self):
+        shown, notes = [], []
+        app = SimpleNamespace(config={}, _stats_db=lambda: None, update_status=lambda t, c: shown.append(t),
+                              tray=SimpleNamespace(notify=lambda text, title: notes.append(text)))
+        with mock.patch.object(Overlay.pyperclip, "copy") as copy,                 mock.patch.object(Overlay.bug_report, "diagnosis", return_value="Diagnose-Text"):
+            Overlay.MasterDuelImporter._copy_diagnosis(app)
+        copy.assert_called_once_with("Diagnose-Text")
+        self.assertEqual(notes, ["Diagnose kopiert – in Discord einfügen"])
+        self.assertEqual(shown, notes)
+
+
 class TrayReportEntryTest(unittest.TestCase):
     def test_menu_has_report_entry(self):
         from tests.test_update_check import FakePystray
@@ -261,6 +304,17 @@ class TrayReportEntryTest(unittest.TestCase):
         self.assertEqual(labels, ["MD Importer", "Fehlerbericht erstellen", "Mit Windows starten", "Neustart",
                                   "Beenden"])
         items[2].action(icon._icon, items[2])
+        self.assertEqual(clicked, [True])
+
+    def test_menu_has_diagnosis_entry(self):
+        from tests.test_update_check import FakePystray
+        clicked = []
+        with mock.patch.object(tray, "pystray", FakePystray), mock.patch.object(tray.threading, "Thread"):
+            icon = tray.TrayIcon("MD Importer", on_restart=lambda: None, on_quit=lambda: None,
+                                 on_report=lambda: None, on_diagnose=lambda: clicked.append(True))
+        items = [i for i in icon._icon.menu.items if isinstance(i, FakePystray.MenuItem)]
+        self.assertEqual([i.label() for i in items if i.shown()][1:3], ["Fehlerbericht erstellen", "Diagnose kopieren"])
+        items[3].action(icon._icon, items[3])
         self.assertEqual(clicked, [True])
 
 

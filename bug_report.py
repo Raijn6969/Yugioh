@@ -26,6 +26,7 @@ import time
 import zipfile
 from typing import Iterable, List, Optional, Tuple
 
+import win_api
 from app_paths import APP_DIR, APP_VERSION, CONFIG_FILE, DATA_DIR, LOG_FILE
 from deck_export import downloads_dir
 
@@ -174,3 +175,52 @@ def reveal(path: str) -> None:
         subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
     except OSError:
         pass
+
+
+def diagnosis(config: dict, db=None, log_file: str = LOG_FILE, home: str = os.path.expanduser("~")) -> str:
+    """Kurze Diagnose für den Chat (Tray: "Diagnose kopieren"); Gegnernamen und Benutzerordner geschwärzt."""
+    import md_layout
+    import md_memory
+    from autostart import is_enabled
+    names, matches = [], "?"
+    if db is not None:
+        try:
+            names, matches = list(db.opponent_names()), db.win_stats().matches
+        except Exception:
+            pass  # Datenbank gesperrt/alt: Rest der Diagnose trotzdem
+    try:
+        frame, screen = md_layout.md_frame(), win_api.screen_size()
+    except Exception:
+        frame, screen = None, None
+    if frame is None:
+        game = "Master Duel läuft nicht (kein Fenster gefunden)"
+    else:
+        mode = "Vollbild" if screen and (frame.width, frame.height) == tuple(screen) else "Fenster"
+        game = f"Master Duel läuft, Spielbereich {frame.width}×{frame.height} ({mode})"
+    memory = config.get("READ_METHOD") == "memory"
+    if not memory:
+        state = "-"
+    elif (missing := md_memory.structure_missing()) is not None:
+        state = f"Struktur passt nicht, fehlt: {', '.join(missing[:5])}"
+    elif md_memory.is_ready():
+        state = "verbunden"
+    else:
+        state = (f"nicht verbunden (Fehlversuche {md_memory.preload_failures()}, "
+                 f"{md_memory.last_error() or 'kein Fehler'})")
+    errors = []
+    try:
+        for line in read_text(log_file, 512 * 1024).splitlines():
+            if re.search(r"Fehler|Traceback|CRITICAL", line, re.IGNORECASE):
+                errors.append(line.strip()[:160])
+    except OSError:
+        pass
+    lines = [f"MD Importer {APP_VERSION} ({'exe' if getattr(sys, 'frozen', False) else 'Quellcode'})",
+             f"Windows: {platform.platform()}",
+             f"Bildschirm: {_screen_text()}", game,
+             f"Lesemethode: {'Speicher' if memory else 'Texterkennung'}, Speicher-Status: {state}",
+             f"Tempo: {config.get('SPEED_PROFILE', 'normal')}",
+             f"Kalibrierung: {config.get('CALIBRATED_SIZE', 'keine')}, "
+             f"Ursprung {config.get('CALIBRATED_ORIGIN', '-')}",
+             f"Autostart: {'an' if is_enabled() else 'aus'}", f"Matches in der DB: {matches}",
+             "Letzte Fehlerzeilen:"] + (errors[-3:] or ["(keine)"])
+    return hide_user(redact("\n".join(lines), names)[0], home)

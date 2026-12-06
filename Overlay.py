@@ -191,6 +191,7 @@ class MasterDuelImporter:
                                  on_quit=lambda: self._run_on_ui(self.close),
                                  on_update=lambda: self._run_on_ui(self.updates.ask_when_idle),
                                  on_report=lambda: self._run_on_ui(self._create_report),
+                                 on_diagnose=lambda: self._run_on_ui(self._copy_diagnosis),
                                  on_menu=lambda x, y: self._run_on_ui(self._show_tray_menu, x, y))
 
         # Starte den unsichtbaren Radar für den Fenster-Fokus
@@ -311,6 +312,18 @@ class MasterDuelImporter:
             self._run_on_ui(self._on_report_done, *result)
 
         threading.Thread(target=work, daemon=True, name="report").start()
+
+    def _copy_diagnosis(self):
+        """Kurze Diagnose in die Zwischenablage (zum Einfügen in Discord)."""
+        try:
+            pyperclip.copy(bug_report.diagnosis(self.config, self._stats_db()))
+        except Exception as e:
+            append(LOG_FILE, f"[BERICHT] Diagnose nicht kopiert: {e}")
+            self.update_status("Diagnose nicht kopiert", BAD)
+            return
+        self.update_status("Diagnose kopiert – in Discord einfügen", GOOD)
+        if self.tray:
+            self.tray.notify("Diagnose kopiert – in Discord einfügen", "MD Importer")
 
     def _on_report_done(self, path, error):
         self._report_running = False
