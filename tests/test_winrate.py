@@ -3,6 +3,7 @@
 import os
 import struct
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -450,7 +451,8 @@ class MatchWatcherTest(unittest.TestCase):
         self.assertEqual((self.memory.reads, self.db.matches()), ([], []))
 
     def test_persistent_read_error_is_logged_once(self):
-        self.watcher._stop = mock.Mock(wait=mock.Mock(side_effect=[False, False, False, True]))
+        self.watcher._wake = mock.Mock()
+        self.watcher._stop = mock.Mock(is_set=mock.Mock(side_effect=[False, False, False, True]))
         with mock.patch.object(self.watcher, "check", side_effect=RuntimeError("MD lädt")), \
                 mock.patch("debug_log._last_seen", {}), \
                 self.assertLogs("md_importer", "INFO") as logs:
@@ -500,6 +502,39 @@ class MatchWatcherTest(unittest.TestCase):
         self.step(["HomeViewController"])  # kein Editor: nichts verdeckt
         self.assertFalse(self.watcher.editor_covered)
         self.assertLessEqual(mh.FAST_INTERVAL + 0.3, 0.55)  # + Fokus-Schleife (300 ms)
+
+    def test_reshown_overlay_wakes_the_slow_wait_so_the_next_card_view_hides_it_fast(self):
+        """Nach dem Ausblenden wartet der Thread CHECK_INTERVAL; das Wiederzeigen muss ihn wecken (3 Zyklen)."""
+        editor = ["HomeViewController", mh.EDITOR_VIEW]
+        self.memory.views = editor
+        self.memory.card_view = False
+        self.watcher.enabled = True
+        stop = threading.Event()
+        shown = [True]
+        hide_delays = []
+
+        def focus_loop():  # wie Overlay._check_window_focus: alle 20 ms sichtbar = nicht verdeckt
+            while not stop.wait(0.02):
+                shown[0] = not self.watcher.editor_covered
+                self.watcher.fast = shown[0]
+
+        with mock.patch.object(mh, "FAST_INTERVAL", 0.02), mock.patch.object(mh, "CHECK_INTERVAL", 1.0),                 mock.patch.object(mh, "dlog"):
+            threading.Thread(target=focus_loop, daemon=True).start()
+            self.watcher.start()
+            time.sleep(0.1)
+            for _ in range(3):
+                self.memory.card_view = True
+                opened = time.monotonic()
+                while shown[0] and time.monotonic() - opened < 2:
+                    time.sleep(0.005)
+                hide_delays.append(time.monotonic() - opened)
+                self.memory.card_view = False
+                while not shown[0] and time.monotonic() - opened < 4:
+                    time.sleep(0.005)
+                time.sleep(0.05)  # kurz nach dem Wiederzeigen öffnet der Nutzer die nächste Karte
+            stop.set()
+            self.watcher.stop()
+        self.assertLess(max(hide_delays), 0.5, hide_delays)
 
     def test_card_view_in_the_editor_covers_it_and_is_logged_per_change(self):
         editor = ["HomeViewController", mh.EDITOR_VIEW]
@@ -609,12 +644,8 @@ class MatchWatcherTest(unittest.TestCase):
     def test_coin_toss_screen_is_checked_more_often(self):
         waits = []
 
-        class Stop:
-            def wait(self, seconds):
-                waits.append(seconds)
-                return len(waits) > 2
-
-        self.watcher._stop = Stop()
+        self.watcher._wake = mock.Mock(wait=waits.append)
+        self.watcher._stop = mock.Mock(is_set=lambda: len(waits) > 2)
         self.memory.views = ["HomeViewController", mh.COIN_TOSS_VIEW]
         self.watcher._run()
         self.assertEqual(waits, [mh.CHECK_INTERVAL, mh.COIN_TOSS_INTERVAL, mh.COIN_TOSS_INTERVAL])

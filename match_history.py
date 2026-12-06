@@ -232,7 +232,8 @@ class MatchWatcher:
         self.memory = memory         # md_memory.shared
         self.clock = clock
         self.enabled = True
-        self.fast = False            # Overlay sichtbar: öfter schauen (setzt das Overlay)
+        self._fast = False           # Overlay sichtbar: öfter schauen (setzt das Overlay)
+        self._wake = threading.Event()  # weckt die Wartezeit, sobald fast auf True springt
         self._started = False        # Daten vom Programmstart (letzte Match History, letztes Ergebnis) übernommen?
         self._views: List[str] = []
         self._card_view = False      # Kartenansicht im Editor offen (Popup ohne neue View im Stapel)
@@ -241,6 +242,18 @@ class MatchWatcher:
         self._pending_at = 0.0
         self._offline_until = 0.0                  # bis dahin keine Online-Nachschlagen neuer Karten (Netzfehler)
         self._stop = threading.Event()
+
+    @property
+    def fast(self) -> bool:
+        return self._fast
+
+    @fast.setter
+    def fast(self, value: bool) -> None:
+        # Ohne Wecken säße der Thread nach dem Wiederzeigen noch bis zu CHECK_INTERVAL in der langen Wartezeit:
+        # eine sofort wieder geöffnete Kartenansicht würde viel zu spät erkannt
+        if value and not self._fast:
+            self._wake.set()
+        self._fast = value
 
     @property
     def in_duel(self) -> bool:
@@ -259,10 +272,15 @@ class MatchWatcher:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
 
     def _run(self) -> None:
-        while not self._stop.wait(COIN_TOSS_INTERVAL if self._views[-1:] == [COIN_TOSS_VIEW]
-                                  else FAST_INTERVAL if self.fast else CHECK_INTERVAL):
+        while True:
+            self._wake.wait(COIN_TOSS_INTERVAL if self._views[-1:] == [COIN_TOSS_VIEW]
+                            else FAST_INTERVAL if self.fast else CHECK_INTERVAL)
+            self._wake.clear()
+            if self._stop.is_set():
+                break
             try:
                 self.check()
                 clear_changed("matches")

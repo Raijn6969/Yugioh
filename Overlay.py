@@ -556,10 +556,12 @@ class MasterDuelImporter:
                     if not self.is_visible:
                         self.root.wm_attributes("-alpha", 0.95)
                         self.is_visible = True
+                        dlog("[UI] gezeigt: Editor")
                 else:
                     if self.is_visible:
                         self.root.wm_attributes("-alpha", 0.0)  # Verstecken!
                         self.is_visible = False
+                        dlog(f"[UI] ausgeblendet: {self._hide_reason(md_active)}")
                 self.match_watch.fast = self.is_visible
                 if self.extras:
                     self.extras.set_visible(self.is_visible)
@@ -594,6 +596,14 @@ class MasterDuelImporter:
         except tk.TclError:
             pass
         return False
+
+    def _hide_reason(self, md_active: bool) -> str:
+        """Nur fürs Log: warum ist das Overlay gerade nicht sichtbar?"""
+        if not md_active:
+            return "Master Duel nicht vorne"
+        if self.match_watch.editor_covered:
+            return "Kartenansicht"
+        return "kein Deck-Editor" if self.editor_watch.visible is False else "ausgeblendet (✕)"
 
     def _should_show(self, own_window_in_front: bool, md_in_front: bool) -> bool:
         """
