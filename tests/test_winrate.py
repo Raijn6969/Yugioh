@@ -480,6 +480,22 @@ class MatchWatcherTest(unittest.TestCase):
         self.assertEqual((entry.turns, entry.opp_name, entry.coin), (4, "Snake-Eye", False))
         self.assertEqual(self.step(menu), 0)  # dasselbe Ergebnis zählt nur einmal
 
+    def test_view_above_the_editor_covers_it_after_one_pass(self):
+        editor = ["HomeViewController", mh.EDITOR_VIEW]
+        self.step(editor)
+        self.assertFalse(self.watcher.editor_covered)
+        with mock.patch.object(mh, "dlog") as log:
+            self.step(editor + ["CardInfoViewController"])  # unbekannte View oben: ein Durchgang genügt
+            self.assertTrue(self.watcher.editor_covered)
+            self.step(editor + ["CardInfoViewController"])
+        log.assert_called_once()
+        self.assertIn("CardInfoViewController", log.call_args.args[0])
+        self.step(editor)
+        self.assertFalse(self.watcher.editor_covered)
+        self.step(["HomeViewController"])  # kein Editor: nichts verdeckt
+        self.assertFalse(self.watcher.editor_covered)
+        self.assertLessEqual(mh.FAST_INTERVAL + 0.3, 0.55)  # + Fokus-Schleife (300 ms)
+
     def test_logs_windows_above_the_duel_once_per_change(self):
         menu = ["HomeViewController", "ColosseumViewController"]
         with mock.patch.object(mh, "dlog") as log:

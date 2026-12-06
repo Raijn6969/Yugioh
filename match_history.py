@@ -31,8 +31,10 @@ from replay_recorder import is_replay
 HISTORY_VIEW = "ColosseumHistoryViewController"  # Menü "Match History"
 COIN_TOSS_VIEW = "DuelStartViewController"        # Münzwurf vor dem Duell (noch Menü)
 RESULT_VIEW = "DuelResultViewController"          # Ergebnis nach dem Duell
+EDITOR_VIEW = "DeckEditViewController2"           # Deck-Editor (andere View darüber = verdeckt)
 DUEL_VIEWS = ("DuelClient",)                      # das Duell selbst: dann nichts lesen
 CHECK_INTERVAL = 1.5   # Sekunden zwischen zwei Blicken auf die offenen Menüs
+FAST_INTERVAL = 0.25   # … solange das Overlay sichtbar ist: eine Ansicht über dem Editor soll es schnell ausblenden
 COIN_TOSS_INTERVAL = 0.2  # … solange der Münzwurf vorne ist (nach der Wahl bleibt er manchmal < 1 s)
 HISTORY_SIZE = 20     # so viele Duelle zeigt die Match History in Master Duel
 REMIND_AT = (15, 18)  # Erinnerung, die Match History zu öffnen (ab HISTORY_SIZE nach jedem Duell)
@@ -230,6 +232,7 @@ class MatchWatcher:
         self.memory = memory         # md_memory.shared
         self.clock = clock
         self.enabled = True
+        self.fast = False            # Overlay sichtbar: öfter schauen (setzt das Overlay)
         self._started = False        # Daten vom Programmstart (letzte Match History, letztes Ergebnis) übernommen?
         self._views: List[str] = []
         self._pending: Optional[CoinToss] = None  # vom Münzwurf, bis zum Ergebnis
@@ -244,6 +247,12 @@ class MatchWatcher:
         views = self._views
         return DUEL_VIEWS[0] in views and not is_replay(views)
 
+    @property
+    def editor_covered(self) -> bool:
+        """Liegt über dem Deck-Editor eine andere Master-Duel-View (Kartenansicht, Filter …)? Stand der letzten Prüfung."""
+        views = self._views
+        return EDITOR_VIEW in views and views[-1] != EDITOR_VIEW
+
     def start(self) -> None:
         threading.Thread(target=self._run, daemon=True, name="matches").start()
 
@@ -251,7 +260,8 @@ class MatchWatcher:
         self._stop.set()
 
     def _run(self) -> None:
-        while not self._stop.wait(COIN_TOSS_INTERVAL if self._views[-1:] == [COIN_TOSS_VIEW] else CHECK_INTERVAL):
+        while not self._stop.wait(COIN_TOSS_INTERVAL if self._views[-1:] == [COIN_TOSS_VIEW]
+                                  else FAST_INTERVAL if self.fast else CHECK_INTERVAL):
             try:
                 self.check()
                 clear_changed("matches")
@@ -271,6 +281,8 @@ class MatchWatcher:
         if changed and DUEL_VIEWS[0] in views and top not in DUEL_VIEWS and not is_replay(views):
             # Nur zum Beobachten (kein Verhalten): liegt etwas über dem Duell (Pausenmenü o. Ä.)? Nur die Namen.
             dlog(f"[MATCHES] Fenster über dem Duell: {' > '.join(views)}")
+        if changed and EDITOR_VIEW in views:  # Name der Ansicht über dem Editor (blendet das Overlay aus)
+            dlog(f"[MATCHES] Fenster im Editor: {' > '.join(views)}")
         if not top or top in DUEL_VIEWS:
             return 0  # im Duell bzw. Ladebildschirm: nichts lesen
         if top == COIN_TOSS_VIEW:

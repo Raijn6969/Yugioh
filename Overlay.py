@@ -547,6 +547,7 @@ class MasterDuelImporter:
                     if self.is_visible:
                         self.root.wm_attributes("-alpha", 0.0)  # Verstecken!
                         self.is_visible = False
+                self.match_watch.fast = self.is_visible
                 if self.extras:
                     self.extras.set_visible(self.is_visible)
         except Exception as e:
@@ -588,7 +589,8 @@ class MasterDuelImporter:
         während eines Updates (sonst sähe man den Fortschritt nicht).
         """
         show = own_window_in_front or self.updates.running or (
-            md_in_front and (self.is_running or self.editor_watch.visible is not False))
+            md_in_front and (self.is_running or (self.editor_watch.visible is not False
+                                                 and not self.match_watch.editor_covered)))
         if self._hidden_by_x and not (self.is_running or self.updates.running):
             self._hidden_by_x = show  # erst nach einer Pause ohne Overlay (Editor verlassen) wieder zeigen
             return False
