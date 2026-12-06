@@ -20,6 +20,7 @@ Zusammenfassung steht die Winrate des angezeigten Decks (Decks mit denselben Arc
 """
 
 import os
+import queue
 import threading
 import time
 import tkinter as tk
@@ -63,6 +64,7 @@ SPEEDS = {"fast": "Schnell", "normal": "Normal", "slow": "Langsam"}
 WATCH_AFTER_HOVER = 1.5  # So lange nach dem Hover-Fenster keine Deck-Prüfung (liegt evtl. über dem Deck; schont FPS)
 GUIDE_ARCHETYPES = 3   # Guides für die häufigsten Archetypen im Deck
 GUIDE_MIN_COPIES = 3   # … mit mindestens so vielen Karten
+ART_PER_TICK = 8      # Zeilenbilder, die der Takt je Durchlauf zu PhotoImage macht
 POLL_MS = 50          # Wie oft die Maus geprüft wird
 SHOW_DELAY = 0.12     # So lange muss die Maus auf einer Karte liegen, bevor das Info-Fenster kommt/wechselt
 HIDE_DELAY = 0.3      # Lücken zwischen Karten überbrücken: erst nach so langer Zeit ohne Karte ausblenden
@@ -87,6 +89,14 @@ def _download_images(passcodes: List[str], folder: str, done: threading.Event) -
     except Exception:  # offline: die Platzhalter bleiben
         pass
     done.set()
+
+
+def _prepare_art(jobs: list, size: int, out: "queue.Queue", stop: threading.Event) -> None:
+    """Hintergrund-Thread (nur PIL, kein Tk, kein Verweis aufs Fenster): skaliert die Zeilenbilder nacheinander."""
+    for key, path, color in jobs:
+        if stop.is_set():
+            return
+        out.put((key, color, art_image(path, size, color)))
 
 
 def art_image(path: Optional[str], size: int, color: str) -> Image.Image:
@@ -189,6 +199,8 @@ class ExtrasPanel:
         self._photos: Dict[tuple, object] = {}    # (Passcode oder "", Rahmenfarbe) → PhotoImage (Tk räumt sonst weg)
         self._download: Optional[threading.Thread] = None
         self._images_loaded = threading.Event()   # Download fertig: _poll tauscht die Platzhalter aus
+        self._art_queue: "queue.Queue" = queue.Queue()  # fertige PIL-Bilder (Passcode, Farbe, Bild) vom Hintergrund
+        self._art_stop = threading.Event()        # verwirft die laufende Vorbereitung (neuer Aufbau, Schließen)
         self._highlighted: Optional[str] = None
         self._shown_reason: Optional[str] = None
         self._poll_job = None
@@ -1000,6 +1012,7 @@ class ExtrasPanel:
         if self.closed:
             return
         self.closed = True
+        self._art_stop.set()
         self._hide_rating_tip()
         self._stop_watcher()
         self._close_side_panels()
@@ -1040,6 +1053,7 @@ class ExtrasPanel:
                 self._add_row(entry, ROW_ALT if i % 2 else BG, name_font, name_width)
         self.list_canvas.yview_moveto(0)
         self._load_missing_images()
+        self._start_art()
 
     def _show_summary(self) -> None:
         """Chancen auf Starter/Handtrap und die Kartenzahlen."""
@@ -1063,13 +1077,32 @@ class ExtrasPanel:
         self.counts_label.config(text=text)
 
     def _photo(self, key: str, color: str):
-        """Bild der Zeile (Ausschnitt mit Rahmenfarbe); ohne gespeichertes Bild der Platzhalter."""
-        path = card_images.image_path(key, self.image_folder)
-        ident = (key if os.path.exists(path) else "", color)
+        """Bild der Zeile (Ausschnitt mit Rahmenfarbe); solange es nicht fertig vorbereitet ist der Platzhalter."""
+        ident = (key, color) if (key, color) in self._photos else ("", color)
         if ident not in self._photos:
-            self._photos[ident] = ImageTk.PhotoImage(art_image(path if ident[0] else None, self.art_size, color),
-                                                     master=self.win)
+            self._photos[ident] = ImageTk.PhotoImage(art_image(None, self.art_size, color), master=self.win)
         return self._photos[ident]
+
+    def _start_art(self) -> None:
+        """Vorhandene, noch nicht fertige Zeilenbilder im Hintergrund laden und skalieren (ersetzt eine laufende)."""
+        self._art_stop.set()
+        self._art_stop, self._art_queue = threading.Event(), queue.Queue()
+        jobs = [(key, path, color) for key, (_, color) in self._art.items() if (key, color) not in self._photos
+                for path in [card_images.image_path(key, self.image_folder)] if os.path.exists(path)]
+        if jobs:
+            threading.Thread(target=_prepare_art, args=(jobs, self.art_size, self._art_queue, self._art_stop),
+                             daemon=True).start()
+
+    def _show_art(self) -> None:
+        """Takt: je Aufruf nur wenige fertige Bilder zu PhotoImage machen (nur im Tk-Thread erlaubt)."""
+        for _ in range(ART_PER_TICK):
+            try:
+                key, color, image = self._art_queue.get_nowait()
+            except queue.Empty:
+                return
+            self._photos[(key, color)] = ImageTk.PhotoImage(image, master=self.win)
+            if key in self._art and self._art[key][1] == color:
+                self._art[key][0].config(image=self._photos[(key, color)])
 
     def _load_missing_images(self) -> None:
         """Fehlende Kartenbilder einmal im Hintergrund laden; _poll tauscht danach nur die Bilder der Zeilen aus."""
@@ -1085,8 +1118,7 @@ class ExtrasPanel:
         if not self._images_loaded.is_set():
             return
         self._images_loaded.clear()
-        for key, (label, color) in self._art.items():
-            label.config(image=self._photo(key, color))
+        self._start_art()
 
     def _add_row(self, entry: DeckEntry, bg: str, name_font, name_width: int) -> None:
         s, analysis = self.s, self.analysis
@@ -1235,6 +1267,7 @@ class ExtrasPanel:
             self._show_guide_result()
             self._show_history_result()
             self._show_new_images()
+            self._show_art()
             clear_changed("extras-poll")
         except Exception:  # sonst schriebe ein Dauerfehler 20× je Sekunde einen Traceback ins Log
             dlog_changed("extras-poll", "[DECK-FENSTER] Fehler im Takt:\n" + traceback.format_exc())

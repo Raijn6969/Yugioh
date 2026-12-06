@@ -1408,13 +1408,35 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertLess(max(abs(a - b) for a, b in zip(art.getpixel((16, 16)), (0, 255, 0))), 12)  # nur das Motiv
         self.assertEqual(deck_analysis_art(None, 32, "#ff0000").getpixel((5, 5)), (45, 30, 20))  # PANEL
         self.panel.set_scan(self.scan)
-        self.root.update()
+        self.pump(0.5)
         label, color = self.panel._art["1"]
         self.assertEqual(color, frame_color("effect"))
         self.assertEqual(str(label.cget("image")), str(self.panel._photos[("1", color)]))  # echtes Bild
         other, other_color = self.panel._art["1000"]
         self.assertEqual(str(other.cget("image")), str(self.panel._photos[("", other_color)]))  # Platzhalter
         self.assertEqual(self.panel._photo("1", color).width(), self.panel.art_size)
+
+    def test_art_is_prepared_in_background_and_close_while_loading_is_clean(self):
+        import extras_panel
+        Image.new("RGB", (268, 391), (0, 0, 255)).save(os.path.join(self.images, "1.jpg"))
+        threads = []
+        real = extras_panel.ImageTk.PhotoImage
+
+        def photo(*args, **kwargs):
+            threads.append(threading.current_thread())
+            return real(*args, **kwargs)
+        with mock.patch.object(extras_panel.ImageTk, "PhotoImage", side_effect=photo):
+            self.panel.set_scan(self.scan)
+            label, color = self.panel._art["1"]
+            self.assertEqual(str(label.cget("image")), str(self.panel._photos[("", color)]))  # erst Platzhalter
+            self.pump(0.5)
+        self.assertEqual(str(label.cget("image")), str(self.panel._photos[("1", color)]))
+        self.assertEqual(set(threads), {threading.main_thread()})  # PhotoImage nie im Hintergrund
+        with mock.patch.object(extras_panel.ImageTk, "PhotoImage", side_effect=photo):
+            self.panel._photos.clear()
+            self.panel._start_art()
+            self.panel.close()  # Bilder warten noch in der Queue
+        self.pump(0.2)
 
     def test_missing_images_are_downloaded_once_and_only_their_rows_are_swapped(self):
         gate = threading.Event()
