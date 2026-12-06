@@ -145,6 +145,8 @@ class DeckImporterCore:
         self.card_db: Optional[CardDB] = None  # alle Karten (YGOPRODeck), für Abgleich und Kontrolle
         self._trouble = 0
         self._auto_slowed = False
+        self._search_done = False         # Letzte Speicher-Suche vom Spiel bestätigt (Liste getauscht)?
+        self._zero_hits: Dict[str, str] = {}  # cid → Name: Master Duel fand die Karte mit 0 Treffern
         self._lag_events = 0              # Wie oft das Spiel verzögert auf Klicks reagiert hat
         self._insert_confirmed = False    # Letzte Einfügung per Deck-Zählung bestätigt?
         self._grid_seen: set = set()      # Texte, die bei der aktuellen Suche im Raster gelesen wurden
@@ -357,7 +359,7 @@ class DeckImporterCore:
             # ── Zweiter Durchgang: nicht gefundene Karten mit langsamem Tempo erneut suchen.
             # Sicher, weil diese Karten nachweislich nie angeklickt wurden (keine Kopie zu viel).
             # Inzwischen nebenbei bei einer anderen Suche eingefügte Karten fallen heraus.
-            failed = [c for c in failed if c.cid not in self._progress]
+            failed = [c for c in failed if c.cid not in self._progress and c.cid not in self._zero_hits]
             if failed:
                 dlog(f"\n[NACHLAUF] {len(failed)} Karte(n) nicht gefunden → zweiter Versuch mit "
                      f"langsamem Tempo (×{SECOND_PASS_SPEED}).")
@@ -373,6 +375,12 @@ class DeckImporterCore:
                 dlog(f"[NACHLAUF] {recovered} von {len(failed)} Karte(n) nachgeholt.")
                 if recovered:
                     self.notes.append(f"{recovered} Karte(n) wurden im zweiten Durchgang nachgeholt.")
+
+            if self._zero_hits:
+                self.notes.append(
+                    f"Master Duel findet {len(self._zero_hits)} Karte(n) nicht (0 Treffer): "
+                    f"{', '.join(self._zero_hits.values())}. Ist im Deck-Editor ein Filter aktiv (z. B. Seltenheit)? "
+                    f"Sonst: nicht im Besitz und Crafting aus, oder anderer Name in Master Duel.")
 
             # ── Kontrolle: Deck wie beim Export lesen und mit dem Deck-Code vergleichen ──
             check = self._final_deck_check(sct, automator, cards_ready, last_seen_slot_00, last_added_ocr_clean)
@@ -419,6 +427,12 @@ class DeckImporterCore:
         before = self._progress.get(card.cid, 0)
         try:
             entries = self._memory_search(automator, clean_name)
+            if not entries and self._search_done:
+                # Von Master Duel bestätigt: 0 Treffer → weder Texterkennung noch Nachlauf können etwas finden
+                dlog("    [SPEICHER] 0 Suchergebnisse (von Master Duel bestätigt) → Karte nicht gefunden, "
+                     "kein Texterkennungs-Versuch.")
+                self._zero_hits[card.cid] = clean_name
+                return False
             plan = self._memory_plan(automator, entries, card)
             if plan is None:
                 return None
@@ -494,6 +508,7 @@ class DeckImporterCore:
             done, more = self._memory_wait_results(before, 1.5 * m)
             how, waited = "Klick auf Platz 0", waited + more
         entries = self.memory.search_entries()
+        self._search_done = done
         dlog(f"    [SPEICHER] Suche '{search_text(term)}': getippt in {typed:.2f}s, abgeschickt per {how}, "
              f"{len(entries)} Ergebnisse nach {waited:.2f}s" + ("" if done else " – Liste hat nicht gewechselt!"))
         return entries
@@ -1157,7 +1172,7 @@ class DeckImporterCore:
                 counter.value = counter.read()
         for key, missing in too_few.items():
             card = by_key.get(key)
-            if card is None:
+            if card is None or card.cid in self._zero_hits:  # 0 Treffer: nachsuchen bringt nichts
                 continue
             dlog(f"    [KONTROLLE] '{card.name}' fehlt {missing}x → suche nach.")
             found, state[0], state[1] = self._search_single_card(
@@ -1200,8 +1215,17 @@ class DeckImporterCore:
         if active is None:  # Pixel nicht lesbar: nicht klicken (der Klick schaltet um, evtl. wäre er schon aktiv)
             dlog("[DECK LEEREN] Crafting-Knopf: Farbe nicht lesbar → Zustand unbekannt, nicht angeklickt.")
         elif not active:
+            dlog("[DECK LEEREN] Crafting-Knopf: aus → angeklickt")
             automator.iron_grip_click(*self.config["UNOWNED_BTN"])
             time.sleep(0.15)
+        else:
+            dlog("[DECK LEEREN] Crafting-Knopf: an → nicht geklickt")
+        if self.memory is not None:  # Speicher sagt, wann das Spiel fertig geleert hat (nur lesen)
+            from md_memory import wait_for
+            sizes = wait_for(lambda: tuple(map(len, self._memory_deck() or ([], []))), lambda s: s == (0, 0),
+                             timeout=1.5 * self.speed_mult)
+            if self.memory is not None:  # sonst ausgefallen: sizes wäre (0, 0)
+                dlog(f"[DECK LEEREN] Deck laut Speicher: Main {sizes[0]}, Extra {sizes[1]} Karten.")
 
     def _type_search_term(self, automator: WindowAutomator, clean_name: str):
         type_card_name(automator, search_text(clean_name), self.config)

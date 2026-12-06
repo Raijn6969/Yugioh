@@ -483,6 +483,11 @@ class DirectJumpTest(unittest.TestCase):
         self.assertEqual(game.deck, [11413])
         self.assertEqual(core._progress, {"65305468": 1})
 
+    def test_confirmed_zero_hits_skip_text_recognition(self):
+        core, game = memory_core({"Number F0: Utopic Future": []}, [(self.utopic, 11413)])
+        self.assertIs(core._memory_search_card(game.automator, self.utopic, []), False)
+        self.assertEqual(core._zero_hits, {"65305468": "Number F0: Utopic Future"})
+
     def test_lost_copy_is_added_again(self):
         core, game = memory_core({"Ash Blossom & Joyous Spring": [12950]}, [(self.ash, 12950)],
                                  lose_first_copy=True)
@@ -575,7 +580,7 @@ class DirectJumpTest(unittest.TestCase):
     def test_unexpected_error_falls_back_but_mouse_abort_stops(self):
         # Ein Fehler im Speicher-Modus darf nicht den ganzen Import abbrechen – eine bewegte Maus aber schon
         rollback = ie.DeckCard("6351147", "Transaction Rollback", 3)
-        core, game = memory_core({"transaction rollback": [19049]}, [(rollback, 19049)])
+        core, game = memory_core({"Transaction Rollback": [19049]}, [(rollback, 19049)])
         with mock.patch.object(core, "_memory_plan", side_effect=ZeroDivisionError("division by zero")):
             self.assertIsNone(core._memory_search_card(game.automator, rollback, []))
         with mock.patch.object(core, "_memory_plan", side_effect=ie.UserInterrupt("Maus bewegt")):

@@ -102,6 +102,14 @@ class ClearDeckTest(unittest.TestCase):
         self.assertEqual(self.clear(False), [(1, 1), (2, 2), (3, 3)])
         self.assertEqual(self.clear(True), [(1, 1), (2, 2)])
 
+    def test_crafting_state_is_logged(self):
+        with mock.patch("import_engine.dlog") as log:
+            self.clear(True)
+            self.clear(False)
+        texts = [c.args[0] for c in log.call_args_list]
+        self.assertIn("[DECK LEEREN] Crafting-Knopf: an → nicht geklickt", texts)
+        self.assertIn("[DECK LEEREN] Crafting-Knopf: aus → angeklickt", texts)
+
     def test_unreadable_button_is_not_clicked(self):
         # Der Klick schaltet um: War der Knopf schon aktiv, würde er ausgeschaltet
         self.assertEqual(self.clear(None), [(1, 1), (2, 2)])
