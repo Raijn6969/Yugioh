@@ -492,6 +492,12 @@ class DirectJumpTest(unittest.TestCase):
         self.assertIs(core._memory_search_card(game.automator, self.utopic, []), False)
         self.assertEqual(core._zero_hits, {"65305468": "Number F0: Utopic Future"})
 
+    def test_zero_hit_card_inserted_later_is_no_longer_a_zero_hit(self):
+        core, game = memory_core({"Number F0: Utopic Future": []}, [(self.utopic, 11413)])
+        core._memory_search_card(game.automator, self.utopic, [])
+        core._mark_done("65305468", 1)  # bei einer anderen Suche nebenbei eingefügt
+        self.assertEqual(core._zero_hits, {})
+
     def test_lost_copy_is_added_again(self):
         core, game = memory_core({"Ash Blossom & Joyous Spring": [12950]}, [(self.ash, 12950)],
                                  lose_first_copy=True)

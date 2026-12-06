@@ -239,6 +239,7 @@ class CheckMixin:
     def _mark_done(self, cid: str, amount: int) -> None:
         """Fortschritt speichern, damit ein abgebrochener Import fortgesetzt werden kann."""
         self._progress[cid] = amount
+        self._zero_hits.pop(cid, None)  # doch noch eingefügt (z.B. nebenbei): kein 0-Treffer mehr
         if not self._card_ids or self.preset_ids is not None:
             return  # kein laufender Import (z.B. Tests) bzw. Side-Tausch (nichts fortzusetzen, alles gilt als da)
         try:
