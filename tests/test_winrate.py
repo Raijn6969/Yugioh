@@ -367,6 +367,11 @@ class FakeMemory:
     def open_views(self):
         return self.views
 
+    card_view = False
+
+    def card_view_open(self):
+        return self.card_view
+
     def client_work(self, *path):
         self.reads.append("/".join(path))
         node = self.data
@@ -495,6 +500,20 @@ class MatchWatcherTest(unittest.TestCase):
         self.step(["HomeViewController"])  # kein Editor: nichts verdeckt
         self.assertFalse(self.watcher.editor_covered)
         self.assertLessEqual(mh.FAST_INTERVAL + 0.3, 0.55)  # + Fokus-Schleife (300 ms)
+
+    def test_card_view_in_the_editor_covers_it_and_is_logged_per_change(self):
+        editor = ["HomeViewController", mh.EDITOR_VIEW]
+        self.step(editor)
+        self.memory.card_view = True
+        with mock.patch.object(mh, "dlog") as log:
+            self.step(editor)
+            self.step(editor)
+            self.assertTrue(self.watcher.editor_covered)
+            self.memory.card_view = False
+            self.step(editor)
+        self.assertEqual([c.args[0] for c in log.call_args_list],
+                         ["[MATCHES] Kartenansicht offen", "[MATCHES] Kartenansicht zu"])
+        self.assertFalse(self.watcher.editor_covered)
 
     def test_logs_windows_above_the_duel_once_per_change(self):
         menu = ["HomeViewController", "ColosseumViewController"]

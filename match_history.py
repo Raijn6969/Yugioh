@@ -235,6 +235,7 @@ class MatchWatcher:
         self.fast = False            # Overlay sichtbar: öfter schauen (setzt das Overlay)
         self._started = False        # Daten vom Programmstart (letzte Match History, letztes Ergebnis) übernommen?
         self._views: List[str] = []
+        self._card_view = False      # Kartenansicht im Editor offen (Popup ohne neue View im Stapel)
         self._pending: Optional[CoinToss] = None  # vom Münzwurf, bis zum Ergebnis
         self._pending_deck = None                  # gewählte Deck-ID beim Münzwurf
         self._pending_at = 0.0
@@ -251,7 +252,7 @@ class MatchWatcher:
     def editor_covered(self) -> bool:
         """Liegt über dem Deck-Editor eine andere Master-Duel-View (Kartenansicht, Filter …)? Stand der letzten Prüfung."""
         views = self._views
-        return EDITOR_VIEW in views and views[-1] != EDITOR_VIEW
+        return EDITOR_VIEW in views and (views[-1] != EDITOR_VIEW or self._card_view)
 
     def start(self) -> None:
         threading.Thread(target=self._run, daemon=True, name="matches").start()
@@ -271,7 +272,7 @@ class MatchWatcher:
     def check(self) -> int:
         """Ein Durchgang. Returns: Anzahl neu erfasster Matches."""
         if not (self.enabled and self.connected()):
-            self._views = []   # nichts bekannt (Spiel zu, Texterkennung): kein altes "im Duell" stehen lassen
+            self._views, self._card_view = [], False   # nichts bekannt (Spiel zu, Texterkennung): kein altes "im Duell" stehen lassen
             return 0
         memory = self.memory()
         views = memory.open_views()
@@ -283,6 +284,15 @@ class MatchWatcher:
             dlog(f"[MATCHES] Fenster über dem Duell: {' > '.join(views)}")
         if changed and EDITOR_VIEW in views:  # Name der Ansicht über dem Editor (blendet das Overlay aus)
             dlog(f"[MATCHES] Fenster im Editor: {' > '.join(views)}")
+        card_view = False
+        if top == EDITOR_VIEW:
+            try:
+                card_view = memory.card_view_open()
+            except Exception:  # Editor im Aufbau / Spiel-Update: wie "zu"
+                pass
+        if card_view != self._card_view:
+            dlog(f"[MATCHES] Kartenansicht {'offen' if card_view else 'zu'}")
+        self._card_view = card_view
         if not top or top in DUEL_VIEWS:
             return 0  # im Duell bzw. Ladebildschirm: nichts lesen
         if top == COIN_TOSS_VIEW:

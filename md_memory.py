@@ -698,6 +698,11 @@ class DeckEditorMemory:
         return self.editor
 
     # ── Daten ──
+    def card_view_open(self) -> bool:
+        """Liegt die große Kartenansicht (oder ein anderes Popup) über dem Editor? Er schaltet dann
+        mainViewActivated aus – der View-Stapel ändert sich dabei nicht."""
+        return self.r.read(self._editor() + self.il.fields(self.klass)["mainViewActivated"], 1)[0] == 0
+
     def shown_card(self) -> int:
         """Konami-ID der Karte im Detail-Panel (0 = keine)."""
         editor = self._editor()
