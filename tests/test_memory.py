@@ -8,8 +8,10 @@ import unittest
 from unittest import mock
 
 import import_engine as ie
+import import_memory
 import md_memory
 from md_memory import ListScroll, SearchEntry
+from window_automation import UserInterrupt
 from tests.fakes import make_core
 
 
@@ -467,7 +469,7 @@ def memory_core(searches, deck_cards, lose_first_copy=False):
 class DirectJumpTest(unittest.TestCase):
     def setUp(self):
         # Nie echte Tasten drücken: Enter geht an das simulierte Spiel
-        patcher = mock.patch.object(ie, "submit_search", lambda: FakeGame.current.submit())
+        patcher = mock.patch.object(import_memory, "submit_search", lambda: FakeGame.current.submit())
         patcher.start()
         self.addCleanup(patcher.stop)
         self.utopic = ie.DeckCard("65305468", "Number F0: Utopic Future", 1)
@@ -583,8 +585,8 @@ class DirectJumpTest(unittest.TestCase):
         core, game = memory_core({"Transaction Rollback": [19049]}, [(rollback, 19049)])
         with mock.patch.object(core, "_memory_plan", side_effect=ZeroDivisionError("division by zero")):
             self.assertIsNone(core._memory_search_card(game.automator, rollback, []))
-        with mock.patch.object(core, "_memory_plan", side_effect=ie.UserInterrupt("Maus bewegt")):
-            with self.assertRaises(ie.UserInterrupt):
+        with mock.patch.object(core, "_memory_plan", side_effect=UserInterrupt("Maus bewegt")):
+            with self.assertRaises(UserInterrupt):
                 core._memory_search_card(game.automator, rollback, [])
         self.assertIsNotNone(core.memory)
 
@@ -629,7 +631,7 @@ class FinishAndArtworkTest(unittest.TestCase):
     """Royal vor Shiny vor normal, besessene Alt-Arts vor dem Original – je nur so oft wie im Besitz."""
 
     def setUp(self):
-        patcher = mock.patch.object(ie, "submit_search", lambda: FakeGame.current.submit())
+        patcher = mock.patch.object(import_memory, "submit_search", lambda: FakeGame.current.submit())
         patcher.start()
         self.addCleanup(patcher.stop)
         self.ash = ie.DeckCard("14558127", "Ash Blossom & Joyous Spring", 3)
