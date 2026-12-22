@@ -121,6 +121,7 @@ class CardGrid:
         self._images: List[object] = []
         self._boxes: List[tuple] = []          # je Karte: (x1, y1, x2, y2)
         self._bars: List[tuple] = []           # (Element, x, y, Breite, Anteil)
+        self._bar_lengths = {}
         self._lift: Dict[int, float] = {}
         self._width = c.winfo_width()
         self._waiting = self._width <= 1 and not now
@@ -215,7 +216,10 @@ class CardGrid:
     def _set_bar(self, bar: tuple, q: float) -> None:
         item, x, y, width, share = bar
         filled = round(width * min(1.0, share) * q)
-        self.canvas.coords(item, x, y, x + (max(2, filled) if share > 0 else 0), y + int(BAR * self.s))
+        length = max(2, filled) if share > 0 else 0
+        if self._bar_lengths.get(item) != length:
+            self._bar_lengths[item] = length
+            self.canvas.coords(item, x, y, x + length, y + int(BAR * self.s))
 
     def _set_bars(self, q: float) -> None:
         for bar in self._bars:

@@ -20,7 +20,7 @@ import autostart
 import win_api
 from app_icon import create_icon_image
 from dark_menu import DarkMenu
-from window_style import SIZE_TEXT, font
+from window_style import BAD, DANGER, GOOD, SIZE_TEXT, font
 
 try:
     import pystray
@@ -28,7 +28,18 @@ except ImportError:  # Ohne pystray läuft das Programm einfach ohne Tray-Icon
     pystray = None
 
 WM_RBUTTONUP = 0x0205
-QUIT_HOVER = "#6b2a2a"  # "Beenden" hovert rötlich
+QUIT_HOVER = DANGER         # "Beenden" hovert rot mit weißem Text (wie Schließen)
+UPDATE_BG = "#1e2a22"
+UPDATE_HOVER = "#26362b"
+UPDATE_BORDER = "#3a5c44"
+
+
+def _split_title(title: str):
+    """'MD Importer 9.7' → ('MD Importer', '9.7'), sonst (title, '')."""
+    parts = title.rsplit(" ", 1)
+    if len(parts) == 2 and parts[1] and parts[1][0].isdigit():
+        return parts[0], parts[1]
+    return title, ""
 
 
 def _icon_class(on_menu: Callable[[int, int], None]):
@@ -81,19 +92,24 @@ class TrayIcon:
         if self._menu is not None:
             self._menu.close()
         scale = max(1.0, master.winfo_screenheight() / 1080.0)
-        menu = self._menu = DarkMenu(master, font=font(SIZE_TEXT, scale), row_pady=int(8 * scale))
-        menu.add_label(self._title)
+        menu = self._menu = DarkMenu(master, font=font(SIZE_TEXT, scale), row_pady=int(6 * scale), scale=scale)
+        name, version = _split_title(self._title)
+        menu.add_label(name, badge=version)
         if self._update_version is not None and self._on_update:
-            menu.add_command(f"Update auf {self._update_version} installieren", self._on_update)
+            menu.add_command(f"Update auf {self._update_version} installieren", self._on_update,
+                             icon="\uE896", fg=GOOD, hover=UPDATE_HOVER, fill=UPDATE_BG, border=UPDATE_BORDER)
         menu.add_separator()
         if self._on_report is not None:
-            menu.add_command("Fehlerbericht erstellen", self._on_report)
+            menu.add_command("Fehlerbericht erstellen", self._on_report, icon="\uEBE8")
         if self._on_diagnose is not None:
-            menu.add_command("Diagnose kopieren", self._on_diagnose)
+            menu.add_command("Diagnose kopieren", self._on_diagnose, icon="\uE8C8")
+        if self._on_report is not None or self._on_diagnose is not None:
+            menu.add_separator()
         menu.add_checkbutton("Mit Windows starten", tk.BooleanVar(master=master, value=autostart.is_enabled()),
-                             self._toggle_autostart)
-        menu.add_command("Neustart", self._on_restart)
-        menu.add_command("Beenden", self._on_quit, hover=QUIT_HOVER)
+                             self._toggle_autostart, icon="\uE770")
+        menu.add_separator()
+        menu.add_command("Neustart", self._on_restart, icon="\uE72C")
+        menu.add_command("Beenden", self._on_quit, icon="\uE7E8", fg=BAD, hover=QUIT_HOVER, hover_fg="#ffffff")
         menu.popup_at(x, y)
 
     def _toggle_autostart(self) -> None:

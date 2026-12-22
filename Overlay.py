@@ -7,11 +7,10 @@ oder wenn ein Fenster des Importers selbst vorne ist.
 """
 
 import ctypes
-from collections import Counter
+from collections import Counter, deque
 import tkinter as tk
 import tkinter.font as tkfont
 import threading
-import queue
 import re
 import time
 import os
@@ -151,7 +150,9 @@ class MasterDuelImporter:
         self._memory_warned = False  # Hinweis "Speicher-Modus nicht verfügbar" schon gezeigt (einmal pro Sitzung)
         # Tkinter ist nicht thread-sicher: Der Import-Thread legt UI-Aufträge nur in diese
         # Warteschlange, der Haupt-Thread arbeitet sie regelmäßig ab.
-        self._ui_queue = queue.Queue()
+        self._ui_queue = deque()
+        self._ui_lock = threading.Lock()
+        self._closing = False
         self._toast_free_at = time.monotonic()
         self._toast_count = 0
         self._md_notice_pid = 0  # Prozess von Master Duel, für den die Startmeldung schon kam (einmal je Spielstart)
@@ -425,6 +426,7 @@ class MasterDuelImporter:
         screen_h = self.root.winfo_screenheight()
 
         scale = max(1.0, screen_h / 1080.0)
+        motion.set_rate(self.config.get(motion.RATE_KEY, "auto"))
         motion.set_enabled(self.config.get("DECK_HOVER_ANIMATION", True))  # Option "Animation" im Deck-Fenster
 
         self.root.bind("<ButtonPress-1>", self.start_move)
@@ -477,7 +479,7 @@ class MasterDuelImporter:
         longest = max(measure(f"Tempo: {label} ▾") for _, label, _, _ in SPEED_PROFILES)
         self.speed_btn = RoundedButton(btn_frame, role="neutral", min_width=longest + 2 * btn_size["padx"], **btn_size)
         # große Zeilen gegen Fehlklicks
-        self.speed_menu = DarkMenu(self.root, font=font(SIZE_TEXT, scale), row_pady=int(8 * scale))
+        self.speed_menu = DarkMenu(self.root, font=font(SIZE_TEXT, scale), row_pady=int(8 * scale), scale=scale)
         for key, _, _, menu_text in SPEED_PROFILES:
             self.speed_menu.add_radiobutton(label=menu_text, value=key, variable=self.speed_var,
                                             command=self._on_speed_selected)
@@ -910,23 +912,40 @@ class MasterDuelImporter:
         self.update_status(f"Tempo: {label}", GOOD)
 
     # --- UI-WARTESCHLANGE (thread-sicher) ---
+    @staticmethod
+    def _is_progress(args):
+        return (len(args) == 2 and args[1] in (INFO, GOOD) and isinstance(args[0], str)
+                and (args[0].startswith("-> ") or bool(re.search(r"\d+/\d+", args[0]))))
+
     def _run_on_ui(self, func, *args):
         """Aus beliebigem Thread aufrufbar: führt func(*args) im Tk-Haupt-Thread aus."""
-        self._ui_queue.put((func, args))
+        with self._ui_lock:
+            # Nur benachbarte Kartenschritte bündeln. Warnungen und Abschlussmeldungen behalten.
+            if (self._ui_queue and func in (self.update_status, self._extras_status)
+                    and self._ui_queue[-1][0] == func and self._is_progress(args)
+                    and self._is_progress(self._ui_queue[-1][1])):
+                self._ui_queue[-1] = (func, args)
+            else:
+                self._ui_queue.append((func, args))
 
     def _process_ui_queue(self):
+        deadline = time.perf_counter() + 0.002
         try:
-            while True:
-                try:
-                    func, args = self._ui_queue.get_nowait()
-                except queue.Empty:
-                    break
+            while not self._closing:
+                with self._ui_lock:
+                    if not self._ui_queue:
+                        break
+                    func, args = self._ui_queue.popleft()
                 try:
                     func(*args)
                 except tk.TclError as err:
                     dlog_changed("ui-queue", f"[UI] TclError in Queue abgefangen: {err}")
+                if time.perf_counter() >= deadline:
+                    break
         finally:
-            self._after_ids["ui_queue"] = self.root.after(50, self._process_ui_queue)
+            if not self._closing:
+                delay = 2 if self._ui_queue else (12 if self.is_running else 50)
+                self._after_ids["ui_queue"] = self.root.after(delay, self._process_ui_queue)
 
     # --- IMPORT-TIMER ---
     @staticmethod
@@ -971,6 +990,7 @@ class MasterDuelImporter:
 
     def close(self):
         """Alles schließen: Tray-Icon, wiederkehrende Timer, Fenster."""
+        self._closing = True
         self._close_extras()
         self.editor_watch.stop()
         self.hang_watch.stop()
@@ -1001,10 +1021,6 @@ class MasterDuelImporter:
         self.status_label.config(text=self._status_text(), fg=color)
         self._dot.itemconfigure("dot", fill=color)
         self._show_progress()
-        try:
-            self.status_label.update_idletasks()
-        except (tk.TclError, AttributeError):
-            pass
 
     def _show_progress(self):
         """Linie unter dem Text: Anteil der abgearbeiteten Karten (Import) bzw. gelesenen Plätze (Scan, "12/40")."""

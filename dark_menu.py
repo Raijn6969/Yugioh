@@ -1,51 +1,80 @@
 """
-Dunkles Auswahlmenü mit Goldrand (statt des nativen Windows-Menüs, dessen Rahmen Tk nicht färben kann).
+Dunkles Auswahlmenü mit abgerundetem Rahmen (statt des nativen Windows-Menüs, dessen Rahmen Tk nicht färben kann).
 Gleiche Schnittstelle wie tk.Menu für das, was das Overlay braucht: add_command, add_radiobutton,
 add_checkbutton, invoke(index). RoundedButton(menu=…) klappt es über dem Button auf, popup_at(x, y) mit der
-unteren rechten Ecke an einem Punkt (Tray-Menü). Zusätzlich: add_label (ausgegraut, nicht
-klickbar) und add_separator. Die Zeile unter der Maus bekommt eine abgerundete, dunkelgoldene Fläche.
+unteren rechten Ecke an einem Punkt (Tray-Menü). Zusätzlich: add_label (Kopfzeile, optional mit Versions-Badge),
+add_separator und optionale Symbole (Segoe MDL2 Assets) sowie Mini-Schalter rechts für Checkbuttons.
 """
 
 import tkinter as tk
 import tkinter.font as tkfont
 from typing import Callable, Dict, List, Optional, Tuple
 
-from PIL import ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
+import motion
 import win_api
-from rounded_button import render_body
-from window_style import (GOOD, HIGHLIGHT, LINE, MUTED, PANEL, TEXT, ClickOutside, apply_frame, no_activate)
+from rounded_button import SUPERSAMPLE, render_body
+from window_style import (BG, GOOD, HIGHLIGHT, INK, LINE, MUTED, PANEL, RADIUS_SMALL, RAIL, SIZE_SMALL, SIZE_TEXT, TEXT,
+                          TRACK, ClickOutside, apply_frame, font as window_font, icon_font, no_activate)
 
 RADIUS = 6
+HOVER_BG = motion.mix(PANEL, HIGHLIGHT, 0.35)
+
+
+def _render_toggle(width: int, height: int, on: bool, background: str) -> Image.Image:
+    """Kleiner abgerundeter Schalter (an = grün, aus = grau), 4-fach geglättet auf `background`."""
+    s = SUPERSAMPLE
+    image = Image.new("RGB", (width * s, height * s), background)
+    draw = ImageDraw.Draw(image)
+    track = GOOD if on else HIGHLIGHT
+    border = GOOD if on else TRACK
+    draw.rounded_rectangle([0, 0, width * s - 1, height * s - 1], radius=(height * s) // 2, fill=border)
+    if track != border:
+        draw.rounded_rectangle([s, s, width * s - 1 - s, height * s - 1 - s],
+                               radius=max(0, (height * s) // 2 - s), fill=track)
+    pad = max(2, round(height * 0.14))
+    knob = height - 2 * pad
+    x = (width - pad - knob) if on else pad
+    knob_color = INK if on else MUTED
+    draw.rounded_rectangle([x * s, pad * s, (x + knob) * s - 1, (pad + knob) * s - 1],
+                           radius=(knob * s) // 2, fill=knob_color)
+    return image.resize((width, height), Image.LANCZOS)
 
 
 class DarkMenu:
-    def __init__(self, master: tk.Misc, font=None, gap: int = 4, row_pady: int = 3):
+    def __init__(self, master: tk.Misc, font=None, gap: int = 4, row_pady: int = 3, scale: float = 1.0):
         self.master = master
         self.font = font
         self.gap = gap  # Abstand zum Button
         self.row_pady = row_pady  # Luft über/unter dem Text je Eintrag (Tray-Menü: größer)
-        self._images: Dict[tuple, ImageTk.PhotoImage] = {}  # Hover-Bilder (Referenz halten, sonst weg)
+        self.scale = scale
+        self._images: Dict[tuple, ImageTk.PhotoImage] = {}  # Hover-/Badge-/Schalter-Bilder (Referenz halten)
         self.items: List[dict] = []
         self.window: Optional[tk.Toplevel] = None
 
     # ── tk.Menu-kompatibel ──
-    def add_command(self, label: str, command: Callable, hover: str = HIGHLIGHT):
-        self.items.append({"label": label, "command": command, "hover": hover})
+    def add_command(self, label: str, command: Callable, hover: str = HOVER_BG, icon: str = "",
+                    fg: Optional[str] = None, hover_fg: Optional[str] = None,
+                    fill: Optional[str] = None, border: Optional[str] = None):
+        self.items.append({"label": label, "command": command, "hover": hover, "icon": icon,
+                           "fg": fg, "hover_fg": hover_fg, "fill": fill, "border": border})
 
-    def add_label(self, label: str):
-        """Ausgegrauter Text ohne Klick (z.B. Titel)."""
-        self.items.append({"label": label, "command": None, "disabled": True})
+    def add_label(self, label: str, badge: str = ""):
+        """Nicht klickbare Kopf- oder Hinweiszeile (optional mit Badge rechts, z. B. Versionsnummer)."""
+        self.items.append({"label": label, "command": None, "disabled": True, "badge": badge})
 
     def add_separator(self):
         self.items.append({"separator": True})
 
-    def add_radiobutton(self, label: str, value, variable: tk.Variable, command: Optional[Callable] = None):
-        self.items.append({"label": label, "command": command, "value": value, "variable": variable})
+    def add_radiobutton(self, label: str, value, variable: tk.Variable, command: Optional[Callable] = None,
+                        icon: str = ""):
+        self.items.append({"label": label, "command": command, "value": value, "variable": variable, "icon": icon})
 
-    def add_checkbutton(self, label: str, variable: tk.BooleanVar, command: Optional[Callable] = None):
-        """Ein/Aus-Eintrag: Klick schaltet `variable` um, ✓ wenn an."""
-        self.items.append({"label": label, "command": command, "variable": variable, "toggle": True})
+    def add_checkbutton(self, label: str, variable: tk.BooleanVar, command: Optional[Callable] = None,
+                        icon: str = ""):
+        """Ein/Aus-Eintrag: Klick schaltet `variable` um, rechts sitzt ein kleiner Schalter."""
+        self.items.append({"label": label, "command": command, "variable": variable, "toggle": True, "icon": icon})
 
     def invoke(self, index: int):
         self.close()
@@ -87,21 +116,46 @@ class DarkMenu:
         self._open(place, None)
 
     def _open(self, place: Callable[[tk.Toplevel], Tuple[int, int]], anchor: Optional[tk.Widget]) -> None:
-        win = tk.Toplevel(self.master, bg=PANEL)
+        s = self.scale
+        win = tk.Toplevel(self.master, bg=BG)
         win.withdraw()  # erst zeigen, wenn es platziert ist (sonst kurz oben links → Taskleiste im Vollbild)
         win.overrideredirect(True)
         win.wm_attributes("-topmost", True)
-        body = tk.Frame(win, bg=PANEL, padx=3, pady=4)
+        body = tk.Frame(win, bg=BG, padx=int(6 * s), pady=int(5 * s))
         body.pack()
-        font = tkfont.Font(root=self.master, font=self.font or "TkDefaultFont")
-        marks = any("variable" in item for item in self.items)
-        text_w = max((font.measure(item.get("label", "")) for item in self.items), default=0)
-        width = text_w + 2 * font.measure("0") * marks + 30
+        text_font = tkfont.Font(root=self.master, font=self.font or "TkDefaultFont")
+        head_font = tkfont.Font(root=self.master, font=window_font(SIZE_SMALL, s, bold=True))
+        badge_font = tkfont.Font(root=self.master, font=window_font(SIZE_SMALL, s))
+        glyph_font = icon_font(SIZE_TEXT, s)
+        has_icons = any(item.get("icon") for item in self.items)
+        marks = any("variable" in item and not item.get("toggle") for item in self.items)
+        pad_x = int(9 * s)
+        icon_w = int(22 * s) if has_icons else 0
+        mark_w = 2 * text_font.measure("0") if marks else 0
+        left_w = max(icon_w, mark_w)
+        toggle_w, toggle_h = int(28 * s), int(16 * s)
+        widths = []
+        for item in self.items:
+            if item.get("separator"):
+                continue
+            label = item.get("label", "")
+            if item.get("disabled"):
+                badge = item.get("badge", "")
+                if badge:
+                    widths.append(pad_x + head_font.measure(label) + int(16 * s)
+                                  + badge_font.measure(badge) + int(12 * s) + pad_x)
+                else:
+                    widths.append(pad_x + text_font.measure(label) + pad_x)
+            else:
+                right_extra = (toggle_w + int(16 * s)) if item.get("toggle") else int(10 * s)
+                widths.append(pad_x + left_w + text_font.measure(label) + right_extra + pad_x)
+        width = max(widths, default=int(120 * s))
         for index, item in enumerate(self.items):
             if item.get("separator"):
-                tk.Frame(body, height=1, bg=LINE).pack(fill=tk.X, padx=8, pady=4)
+                tk.Frame(body, height=1, bg=LINE).pack(fill=tk.X, padx=int(5 * s), pady=int(5 * s))
             else:
-                self._add_row(body, index, item, font, width, marks)
+                self._add_row(body, index, item, text_font, head_font, badge_font, glyph_font,
+                              width, pad_x, left_w, marks, toggle_w, toggle_h)
         win.update_idletasks()
         x, y = place(win)
         win.geometry(f"+{x}+{max(0, y)}")
@@ -116,30 +170,93 @@ class DarkMenu:
             self.window.destroy()
         self.window = None
 
-    def _add_row(self, parent: tk.Frame, index: int, item: dict, font: tkfont.Font, width: int, marks: bool) -> None:
-        """Eine Zeile als Canvas: Text darüber, darunter bei Hover die abgerundete Fläche."""
-        if item.get("toggle"):
-            checked = bool(item["variable"].get())
-        else:
-            checked = "variable" in item and item["variable"].get() == item["value"]
+    def _photo(self, key: tuple, make: Callable[[], Image.Image]) -> ImageTk.PhotoImage:
+        if key not in self._images:
+            self._images[key] = ImageTk.PhotoImage(make(), master=self.master)
+        return self._images[key]
+
+    def _add_row(self, parent: tk.Frame, index: int, item: dict, text_font: tkfont.Font, head_font: tkfont.Font,
+                 badge_font: tkfont.Font, glyph_font: tuple, width: int, pad_x: int, left_w: int, marks: bool,
+                 toggle_w: int, toggle_h: int) -> None:
+        """Eine Zeile als Canvas: Text/Icon/Schalter darüber, darunter bei Hover die abgerundete Fläche."""
+        s = self.scale
         disabled = item.get("disabled", False)
-        height = font.metrics("linespace") + 2 * self.row_pady
-        row = tk.Canvas(parent, width=width, height=height, bg=PANEL, highlightthickness=0, bd=0,
+        badge = item.get("badge", "") if disabled else ""
+        if disabled and badge:
+            height = max(head_font.metrics("linespace"), badge_font.metrics("linespace")) + int(10 * s)
+        else:
+            height = text_font.metrics("linespace") + 2 * self.row_pady
+        row = tk.Canvas(parent, width=width, height=height, bg=BG, highlightthickness=0, bd=0,
                         cursor="arrow" if disabled else "hand2")
         row.pack()
-        mark_w = 2 * font.measure("0") if marks else 0
-        hover_bg = row.create_image(0, 0, anchor="nw", state="hidden")
-        if marks:
-            row.create_text(mark_w // 2 + 4, height // 2, text="✓" if checked else "", fill=GOOD, font=font)
-        row.create_text(mark_w + 8, height // 2, text=item["label"], anchor="w", font=font,
-                        fill=MUTED if disabled else TEXT)
         if disabled:
+            if badge:
+                row.create_text(pad_x, height // 2, text=item["label"], anchor="w", font=head_font, fill=TEXT)
+                bw = badge_font.measure(badge) + int(10 * s)
+                bh = badge_font.metrics("linespace") + int(4 * s)
+                bx, by = width - pad_x - bw, (height - bh) // 2
+                img = self._photo(("badge", bw, bh), lambda: render_body(bw, bh, RADIUS_SMALL + 1, RAIL, LINE, BG))
+                row.create_image(bx, by, image=img, anchor="nw")
+                row.create_text(bx + bw // 2, height // 2, text=badge, font=badge_font, fill=MUTED)
+            else:
+                row.create_text(pad_x, height // 2, text=item["label"], anchor="w", font=text_font, fill=MUTED)
             return
-        color = item.get("hover", HIGHLIGHT)
-        key = (color, width, height)
-        if key not in self._images:
-            self._images[key] = ImageTk.PhotoImage(render_body(width, height, RADIUS, color, color, PANEL), master=row)
-        row.itemconfigure(hover_bg, image=self._images[key])
-        row.bind("<Enter>", lambda e: row.itemconfigure(hover_bg, state="normal"))
-        row.bind("<Leave>", lambda e: row.itemconfigure(hover_bg, state="hidden"))
+
+        is_toggle = bool(item.get("toggle"))
+        checked = bool(item["variable"].get()) if is_toggle else (
+            "variable" in item and item["variable"].get() == item["value"])
+        idle_fill = item.get("fill")
+        idle_border = item.get("border") or idle_fill
+        hover_color = item.get("hover", HOVER_BG)
+        fg = item.get("fg") or TEXT
+        hover_fg = item.get("hover_fg") or (TEXT if fg != GOOD else GOOD)
+        icon_fg = item.get("fg") or MUTED
+        hover_icon_fg = item.get("hover_fg") or (TEXT if fg != GOOD else GOOD)
+
+        if idle_fill:
+            idle_img = self._photo(("body", idle_fill, idle_border, width, height),
+                                   lambda: render_body(width, height, RADIUS, idle_fill, idle_border, BG))
+            row.create_image(0, 0, image=idle_img, anchor="nw")
+        hover_border = idle_border if idle_fill else hover_color
+        hover_img = self._photo(("body", hover_color, hover_border, width, height),
+                                lambda: render_body(width, height, RADIUS, hover_color, hover_border, BG))
+        hover_bg = row.create_image(0, 0, image=hover_img, anchor="nw", state="hidden")
+
+        icon_id = None
+        glyph = item.get("icon", "")
+        if glyph:
+            icon_id = row.create_text(pad_x + int(7 * s), height // 2, text=glyph, fill=icon_fg, font=glyph_font)
+        elif marks:
+            row.create_text(pad_x + left_w // 2 - int(2 * s), height // 2, text="✓" if checked else "",
+                            fill=GOOD, font=text_font)
+
+        text_id = row.create_text(pad_x + left_w, height // 2, text=item["label"], anchor="w", font=text_font, fill=fg)
+
+        toggle_id = idle_toggle = hover_toggle = None
+        if is_toggle:
+            tx, ty = width - pad_x - toggle_w, (height - toggle_h) // 2
+            idle_toggle = self._photo(("toggle", toggle_w, toggle_h, checked, idle_fill or BG),
+                                      lambda: _render_toggle(toggle_w, toggle_h, checked, idle_fill or BG))
+            hover_toggle = self._photo(("toggle", toggle_w, toggle_h, checked, hover_color),
+                                       lambda: _render_toggle(toggle_w, toggle_h, checked, hover_color))
+            toggle_id = row.create_image(tx, ty, image=idle_toggle, anchor="nw")
+
+        def on_enter(_event):
+            row.itemconfigure(hover_bg, state="normal")
+            row.itemconfigure(text_id, fill=hover_fg)
+            if icon_id is not None:
+                row.itemconfigure(icon_id, fill=hover_icon_fg)
+            if toggle_id is not None:
+                row.itemconfigure(toggle_id, image=hover_toggle)
+
+        def on_leave(_event):
+            row.itemconfigure(hover_bg, state="hidden")
+            row.itemconfigure(text_id, fill=fg)
+            if icon_id is not None:
+                row.itemconfigure(icon_id, fill=icon_fg)
+            if toggle_id is not None:
+                row.itemconfigure(toggle_id, image=idle_toggle)
+
+        row.bind("<Enter>", on_enter)
+        row.bind("<Leave>", on_leave)
         row.bind("<ButtonRelease-1>", lambda e, i=index: self.invoke(i))

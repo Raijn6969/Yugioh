@@ -1224,9 +1224,20 @@ class RoundedButtonTest(unittest.TestCase):
 class DarkMenuTest(unittest.TestCase):
     def setUp(self):
         self.root = tk.Tk()
+        self.root.attributes("-alpha", 0)  # unsichtbar, aber eingeblendet: echte Geometrie ohne Aufblitzen
         self.root.configure(bg="#1e1e1e")
+        orig_toplevel = tk.Toplevel
+
+        def hidden_toplevel(*args, **kwargs):
+            win = orig_toplevel(*args, **kwargs)
+            win.wm_attributes("-alpha", 0)
+            return win
+
+        self._patch_top = mock.patch("dark_menu.tk.Toplevel", side_effect=hidden_toplevel)
+        self._patch_top.start()
 
     def tearDown(self):
+        self._patch_top.stop()
         self.root.destroy()
 
     def test_opens_above_button_with_gold_frame_and_selects(self):
@@ -1303,6 +1314,7 @@ class DarkMenuTest(unittest.TestCase):
 
     def test_tray_menu_content_and_actions(self):
         import tray
+        from window_style import BAD
         calls = []
         icon = tray.TrayIcon.__new__(tray.TrayIcon)
         icon._icon, icon._menu, icon._title, icon._update_version = None, None, "MD Importer 9.5.2", None
@@ -1314,22 +1326,33 @@ class DarkMenuTest(unittest.TestCase):
                 mock.patch("autostart.set_enabled", lambda on: state.update(on=on)):
             icon.show_menu(self.root, 500, 500)
             self.assertEqual([i.get("label") for i in icon._menu.items],
-                             ["MD Importer 9.5.2", None, "Fehlerbericht erstellen", "Diagnose kopieren",
-                              "Mit Windows starten", "Neustart", "Beenden"])
+                             ["MD Importer", None, "Fehlerbericht erstellen", "Diagnose kopieren", None,
+                              "Mit Windows starten", None, "Neustart", "Beenden"])
             self.assertTrue(icon._menu.items[0]["disabled"])
-            self.assertTrue(icon._menu.items[4]["variable"].get())  # Haken = Registry
-            icon._menu.invoke(3)
-            icon._menu.invoke(4)
+            self.assertEqual(icon._menu.items[0]["badge"], "9.5.2")
+            self.assertTrue(icon._menu.items[5]["variable"].get())  # Schalter = Registry
+            # Alle klickbaren Punkte tragen Symbole; Hover auf Schalter und Beenden läuft fehlerfrei
+            clickable = [i for i in icon._menu.items if not i.get("separator") and not i.get("disabled")]
+            self.assertTrue(all(i.get("icon") for i in clickable))
+            rows = icon._menu.window.winfo_children()[0].winfo_children()
+            for idx in (5, len(rows) - 1):
+                rows[idx].event_generate("<Enter>")
+                rows[idx].event_generate("<Leave>")
+            icon._menu.invoke(3)  # Diagnose kopieren
+            icon._menu.invoke(5)  # Mit Windows starten
             self.assertFalse(state["on"])
             icon.set_update("9.6")
             icon.show_menu(self.root, 500, 500)   # ersetzt das offene Menü
-            self.assertFalse(icon._menu.items[5]["variable"].get())
+            self.assertFalse(icon._menu.items[6]["variable"].get())
             self.assertEqual(icon._menu.items[1]["label"], "Update auf 9.6 installieren")
+            self.assertEqual(icon._menu.items[1]["icon"], "\uE896")
             icon._menu.invoke(1)
             icon.show_menu(self.root, 500, 500)
             icon._menu.invoke(len(icon._menu.items) - 1)
         self.assertEqual(calls, ["diagnose", "update", "quit"])
+        self.assertEqual(icon._menu.items[-1]["fg"], BAD)
         self.assertEqual(icon._menu.items[-1]["hover"], tray.QUIT_HOVER)
+        self.assertEqual(icon._menu.items[-1]["hover_fg"], "#ffffff")
         icon.stop()
 
 

@@ -10,6 +10,8 @@ außer einer Rolle ab. Die Bilder bereitet ein Hintergrund-Thread vor; poll() (T
 import os
 import queue
 import threading
+import time
+from functools import lru_cache
 import tkinter as tk
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set
 
@@ -33,7 +35,7 @@ TAG_HEIGHT = 17
 LIFT = 4                   # so weit hebt sich eine Karte
 DIM_STEPS = 3              # Zwischenstufen beim Abblenden
 DIM = 0.8                  # so viel Hintergrund steckt in einer abgeblendeten Karte
-ART_PER_TICK = 25          # Bilder, die poll() je Aufruf übernimmt (PhotoImage nur im Tk-Thread)
+ART_BUDGET = 0.002          # Sekunden pro Bildpaket im Tk-Thread
 TIP_DELAY_MS = 250
 
 ROLE_STYLE = {"starter": ("Starter", GOOD), "handtrap": ("Handtrap", HAND), "both": ("Beides", TEXT),
@@ -56,13 +58,15 @@ class _Item:
     def __init__(self, card: WallCard, index: int):
         self.card, self.index = card, index
         self.images: List[int] = []
+        self.group = f"stack{index}"
+        self.drawn = None
         self.x = self.y = 0.0
         self.lift = 0.0
         self.dim = 0
         self.move = self.lifting = self.tagging = None
 
 
-def _prepare(jobs: list, out: "queue.Queue", stop: threading.Event) -> None:
+def _prepare(jobs: list, out: "queue.Queue", stop: threading.Event, cached=None) -> None:
     """Hintergrund-Thread (nur PIL, kein Tk, kein Verweis aufs Fenster): lädt und verkleinert die Bilder."""
     for key, folder, size in jobs:
         if stop.is_set():
@@ -70,8 +74,18 @@ def _prepare(jobs: list, out: "queue.Queue", stop: threading.Event) -> None:
         image = card_images.load_resized(key, size, folder)
         if image is not None:
             out.put(((key, size), image))
+            if cached is not None:
+                cached.append((key, size, image))
         else:  # ein kaputtes Bild darf die übrigen nicht aufhalten
             dlog(f"[DECK-FENSTER] Kartenbild {key} nicht vorbereitet")
+    if cached is None:
+        return
+    for level in range(1, DIM_STEPS + 1):
+        for key, size, image in cached:
+            if stop.is_set():
+                return
+            out.put(((key, size, level), Image.blend(image, Image.new("RGB", size, BG),
+                                                     DIM * level / DIM_STEPS)))
 
 
 def _download(passcodes: List[str], folder: str, done: threading.Event) -> None:
@@ -96,7 +110,15 @@ class CardWall(tk.Frame):
         self.font_strong = font(SIZE_SMALL, scale, bold=True)
         self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
         bar = DarkScrollbar(self, command=self.canvas.yview, bg=BG, scale=scale)
-        self.canvas.config(yscrollcommand=bar.set)
+        self._visible = (0, float("inf"))
+
+        def scroll(first, last):
+            bar.set(first, last)
+            height = getattr(self, "content_height", 0)
+            self._visible = float(first) * height, float(last) * height
+
+        self.canvas.config(yscrollcommand=scroll)
+        self._art_job = self._focus_move = None
         bar.pack(side=tk.RIGHT, fill=tk.Y, padx=(int(4 * scale), int(3 * scale)))
         self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         bind_wheel(self.canvas)
@@ -130,6 +152,9 @@ class CardWall(tk.Frame):
         self.canvas.delete("all")
         self.selected = self.highlighted = self._focus = None
         self.items = [_Item(card, i) for i, card in enumerate(cards)]
+        keys = {(c.key, self.extra_size if c.extra else self.size) for c in cards}
+        self._photos = {k: v for k, v in self._photos.items() if not k[0] or k[:2] in keys}
+        self._pictures = {k: v for k, v in self._pictures.items() if k in keys}
         for item in self.items:
             self._create(item)
         self.canvas.yview_moveto(0)
@@ -158,14 +183,17 @@ class CardWall(tk.Frame):
     def _create(self, item: _Item) -> None:
         c, card = self.canvas, item.card
         if card.extra:
-            item.images = [c.create_image(0, 0, anchor="nw", image=self._photo(item, 0))]
+            item.images = [c.create_image(0, 0, tags=item.group, anchor="nw", image=self._photo(item, 0))]
             return
         # hinterste Kopie zuerst: die vorderste sitzt unten links
-        item.images = [c.create_image(0, 0, anchor="nw", image=self._photo(item, 0)) for _ in range(card.copies)]
-        item.tag_id = c.create_image(0, 0, anchor="nw")
-        item.tag_text = c.create_text(0, 0, text="", font=self.font_strong, fill=INK)
-        item.count_id = c.create_text(0, 0, text=f"{card.copies}×", font=self.font_strong, fill=TEXT, anchor="nw")
-        item.chance_id = c.create_text(0, 0, text=card.chance, font=self.font_small, fill=MUTED, anchor="ne")
+        item.images = [c.create_image(0, 0, tags=item.group, anchor="nw", image=self._photo(item, 0))
+                       for _ in range(card.copies)]
+        item.tag_id = c.create_image(0, 0, tags=item.group, anchor="nw")
+        item.tag_text = c.create_text(0, 0, tags=item.group, text="", font=self.font_strong, fill=INK)
+        item.count_id = c.create_text(0, 0, tags=item.group, text=f"{card.copies}×", font=self.font_strong, fill=TEXT,
+                                      anchor="nw")
+        item.chance_id = c.create_text(0, 0, tags=item.group, text=card.chance, font=self.font_small, fill=MUTED,
+                                       anchor="ne")
         self._show_role(item, animate=False)
 
     def _show_role(self, item: _Item, animate: bool) -> None:
@@ -238,28 +266,40 @@ class CardWall(tk.Frame):
 
         def step(q: float) -> None:
             item.x, item.y = start[0] + (x - start[0]) * q, start[1] + (y - start[1]) * q
+            if q < 1 and item.drawn is not None:
+                top, bottom = self._visible
+                if (min(item.y, item.drawn[1]) > bottom + LIFT * self.s or
+                        max(item.y, item.drawn[1]) + PITCH * self.s < top):
+                    return
             self._put(item)
 
         item.move = motion.tween(self, motion.SLOW if animate else 0, step, delay=delay)
 
     def _put(self, item: _Item) -> None:
-        """Alle Elemente der Karte an ihren Platz (samt Anheben und Auffächern)."""
-        c, s, x, y = self.canvas, self.s, item.x, item.y
-        lift = LIFT * s * item.lift
+        c, s = self.canvas, self.s
+        x, y = round(item.x), round(item.y)
+        lift, fan = round(LIFT * s * item.lift), 2 * s * item.lift
+        previous = item.drawn
+        item.drawn = x, y, lift, fan
+        if previous is not None:
+            px, py, old_lift, old_fan = previous
+            if (px, py) != (x, y):
+                c.move(item.group, x - px, y - py)
+            if (lift, fan) == (old_lift, old_fan):
+                return
         if item.card.extra:
-            c.coords(item.images[0], round(x), round(y - lift))
+            c.coords(item.images[0], x, y - lift)
             return
-        copies, offset = len(item.images), STACK * s
-        fan = 2 * s * item.lift
-        for j, image in enumerate(item.images):  # j = 0 liegt hinten
-            back = copies - 1 - j
-            c.coords(image, round(x + back * (offset + fan)), round(y + (2 - back) * offset - lift))
-        bottom = y + self.size[1] + 2 * offset
-        c.coords(item.tag_id, round(x), round(bottom + 3 * s))
-        c.coords(item.tag_text, round(x + self.tag_width / 2), round(bottom + (3 + TAG_HEIGHT / 2) * s))
-        line = round(bottom + (4 + TAG_HEIGHT) * s)
-        c.coords(item.count_id, round(x), line)
-        c.coords(item.chance_id, round(x + self.tag_width), line)
+        offset = STACK * s
+        for back, image in enumerate(reversed(item.images)):
+            c.coords(image, x + round(back * (offset + fan)), y + round((2 - back) * offset) - lift)
+        if previous is None:
+            bottom = self.size[1] + 2 * offset
+            c.coords(item.tag_id, x, y + round(bottom + 3 * s))
+            c.coords(item.tag_text, x + round(self.tag_width / 2), y + round(bottom + (3 + TAG_HEIGHT / 2) * s))
+            line = y + round(bottom + (4 + TAG_HEIGHT) * s)
+            c.coords(item.count_id, x, line)
+            c.coords(item.chance_id, x + self.tag_width, line)
 
     def _deal(self) -> None:
         for order, item in enumerate(self._order() + [i for i in self.items if i.card.extra]):
@@ -269,6 +309,9 @@ class CardWall(tk.Frame):
             self._move(item, *target, animate=True, delay=order * 9)
 
     def _stop_moves(self) -> None:
+        if self._focus_move:
+            self._focus_move.cancel()
+            self._focus_move = None
         for item in self.items:
             for move in (item.move, item.lifting, item.tagging):
                 if move is not None:
@@ -310,9 +353,10 @@ class CardWall(tk.Frame):
             return
         height = self.extra_size[1] if item.card.extra else int((PITCH - 6) * self.s)
         width = self.extra_size[0] if item.card.extra else self.tag_width
-        y = item.y + height
-        self.canvas.create_rectangle(item.x, y, item.x + width, y + max(2, int(2 * self.s)), fill=TEXT, width=0,
-                                     tags="spot")
+        x, top = item.drawn[:2]
+        y = top + height
+        self.canvas.create_rectangle(x, y, x + width, y + max(2, int(2 * self.s)), fill=TEXT, width=0,
+                                     tags=("spot", item.group))
         total = max(1, self.content_height)
         first, last = self.canvas.yview()
         if item.y / total < first:
@@ -322,14 +366,18 @@ class CardWall(tk.Frame):
 
     def focus(self, role: Optional[str]) -> None:
         """Nur diese Rolle ("starter"/"handtrap") bleibt hell, None = alles."""
+        if self._focus_move:
+            self._focus_move.cancel()
         self._focus = role
-        levels = [(item, item.dim, self._dim_level(item)) for item in self.items]
+        levels = [(item, item.dim, self._dim_level(item), item.card.role) for item in self.items]
 
         def step(q: float) -> None:
-            for item, start, end in levels:
-                self._paint(item, round(start + (end - start) * q))
+            for item, start, end, original_role in levels:
+                # update_card setzt die Helligkeit bei einer neuen Einstufung selbst.
+                if item.card.role == original_role:
+                    self._paint(item, round(start + (end - start) * q))
 
-        motion.tween(self, motion.STANDARD, step)
+        self._focus_move = motion.tween(self, motion.STANDARD, step)
 
     def _dim_level(self, item: _Item) -> int:
         shown = self._focus is None or item.card.role in (self._focus, "both")
@@ -363,6 +411,7 @@ class CardWall(tk.Frame):
             self.canvas.itemconfigure(image, image=photo)
 
     @staticmethod
+    @lru_cache(maxsize=64)
     def _dimmed(color: str, level: int) -> str:
         return motion.mix(color, BG, DIM * level / DIM_STEPS)
 
@@ -376,8 +425,10 @@ class CardWall(tk.Frame):
             path = card_images.image_path(item.card.key, self.folder)
             if item.card.key.isdigit() and (item.card.key, size) not in self._pictures and os.path.exists(path):
                 jobs.append((item.card.key, self.folder, size))
-        if jobs:
-            threading.Thread(target=_prepare, args=(jobs, self._queue, self._stop), daemon=True).start()
+        cached = [(key, size, image) for (key, size), image in self._pictures.items()
+                  if any((key, size, level) not in self._photos for level in range(1, DIM_STEPS + 1))]
+        if jobs or cached:
+            threading.Thread(target=_prepare, args=(jobs, self._queue, self._stop, cached), daemon=True).start()
 
     def _load_missing(self) -> None:
         """Fehlende Kartenbilder einmal im Hintergrund laden; poll() zeigt sie danach und holt die eines inzwischen
@@ -398,15 +449,28 @@ class CardWall(tk.Frame):
             self._loading = False
             self._load_missing()
             self._start_pictures()
-        for _ in range(ART_PER_TICK):
+        if self._art_job is None:
+            self._drain_art()
+
+    def _drain_art(self):
+        self._art_job = None
+        deadline = time.perf_counter() + ART_BUDGET
+        while not self._stop.is_set():
             try:
                 ident, image = self._queue.get_nowait()
             except queue.Empty:
                 return
-            self._pictures[ident] = image
-            for item in self.items:
-                if (item.card.key, self.extra_size if item.card.extra else self.size) == ident:
-                    self._refresh(item)
+            if len(ident) == 3:
+                if ident not in self._photos:
+                    self._photos[ident] = ImageTk.PhotoImage(image, master=self)
+            else:
+                self._pictures[ident] = image
+                for item in self.items:
+                    if (item.card.key, self.extra_size if item.card.extra else self.size) == ident:
+                        self._refresh(item)
+            if time.perf_counter() >= deadline:
+                self._art_job = self.after(3, self._drain_art)
+                return
 
     def picture_path(self, key: str) -> str:
         return card_images.image_path(key, self.folder)
@@ -465,6 +529,9 @@ class CardWall(tk.Frame):
 
     def close(self) -> None:
         self._stop.set()
+        if self._art_job is not None:
+            self.after_cancel(self._art_job)
+            self._art_job = None
         self._hide_tip()
         self._stop_moves()
 

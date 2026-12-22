@@ -169,6 +169,8 @@ class ExtrasPanel:
         self.win.wm_attributes("-toolwindow", True)  # vor dem ersten Anzeigen: sonst steht es in der Taskleiste
         self.win.wm_attributes("-alpha", 1.0)
         self.show_second = tk.BooleanVar(master=self.win, value=bool(self.settings.get(SHOW_SECOND_KEY, False)))
+        rate = motion.set_rate(self.settings.get(motion.RATE_KEY, "auto"))
+        self.animation_rate = tk.StringVar(master=self.win, value=rate)
         self.animation = tk.BooleanVar(master=self.win, value=bool(self.settings.get(ANIMATION_KEY, True)))
         motion.set_enabled(self.animation.get())
         self.hover_scan_enabled = tk.BooleanVar(master=self.win, value=bool(self.settings.get(HOVER_SCAN_KEY, True)))
@@ -271,6 +273,8 @@ class ExtrasPanel:
                           ("Animation", self.animation, "kleine Bewegungen beim Bedienen"),
                           ("Chancen für den 2. Zug", self.show_second, "zusätzlich zu den 5 Karten der Starthand")],
                          command=self._on_option_changed)
+        menu.add_choice([("Auto", "auto")] + [(f"{hz} Hz", hz) for hz in motion.RATES[1:]],
+                        self.animation_rate, command=self._on_rate_changed, caption="Bildrate")
         menu.add_buttons([("Starter online laden", self.load_guides)])
         menu.add_section("Programm")
         menu.add_toggles([("✕ versteckt im Tray", self.close_to_tray, "sonst beendet ✕ das Programm")],
@@ -479,7 +483,12 @@ class ExtrasPanel:
             self.options = None
             self._refresh_nav()
 
+    def _on_rate_changed(self) -> None:
+        self.settings[motion.RATE_KEY] = motion.set_rate(self.animation_rate.get())
+        self.save_settings()
+
     def _on_option_changed(self) -> None:
+        second_changed = self.show_second.get() != self.settings.get(SHOW_SECOND_KEY, False)
         self.settings[HOVER_SCAN_KEY] = bool(self.hover_scan_enabled.get())
         self.settings[SHOW_SECOND_KEY] = bool(self.show_second.get())
         self.settings[ANIMATION_KEY] = bool(self.animation.get())
@@ -487,8 +496,13 @@ class ExtrasPanel:
         if not self.hover_scan_enabled.get():
             self._set_hover(None)
         motion.set_enabled(self.animation.get())
-        if self.analysis is not None:
-            self._render()
+        if second_changed and self.analysis is not None:
+            with self.stats_db.one_connection() if self.stats_db is not None else nullcontext():
+                for entry in self.analysis.entries("Main"):
+                    self.wall.update_card(self._wall_card(entry))
+            if self._picked is not None:
+                self._show_strip(slide=False)
+            self._show_summary()
 
     def _on_close_to_tray_changed(self) -> None:
         self.settings[CLOSE_TO_TRAY_KEY] = bool(self.close_to_tray.get())

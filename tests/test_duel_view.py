@@ -348,9 +348,7 @@ class AnimationTest(unittest.TestCase):
         clock, seen = Clock(), []
 
         def tick():                         # einen Takt von Hand (der echte after-Job wird vorher abgesagt)
-            if view._job is not None:
-                view.win.after_cancel(view._job)
-                view._job = None
+            view._cancel_job()
             clock.now += 0.3
             view._loop()
         with mock.patch.object(dv.time, "perf_counter", clock):

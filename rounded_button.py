@@ -157,9 +157,13 @@ class RoundedButton(tk.Label):
             if danger:
                 fg = motion.mix(fg, "#ffffff", glow)
 
-        font = shared_font(self, super().cget("font"))
-        width = max(self._min_width, font.measure(self._opts["text"]) + 2 * self._padx)
-        height = font.linespace + 2 * self._pady
+        key = (str(super().cget("font")), self._opts["text"])
+        if getattr(self, "_size_key", None) != key:
+            font = shared_font(self, key[0])
+            self._size = (max(self._min_width, font.measure(key[1]) + 2 * self._padx),
+                          font.linespace + 2 * self._pady)
+            self._size_key = key
+        width, height = self._size
         self._image = shared_body(self, width, height, self._radius, fill, border, self._background,
                                   int(self._pressed))
         super().configure(image=self._image, text=self._opts["text"], fg=fg,
@@ -172,13 +176,16 @@ class RoundedButton(tk.Label):
         self._redraw()
 
     def _set_glow(self, value: float):
+        changed = round(self._glow * FADE_STEPS) != round(value * FADE_STEPS)
         self._glow = value
-        self._redraw()
+        if changed:
+            self._redraw()
 
     def _set_hover(self, hover: bool):
         self._hover = hover
-        if not hover:
+        if not hover and self._pressed:
             self._pressed = False
+            self._redraw()
         if self._fade is not None:
             self._fade.cancel()
         start, end = self._glow, float(hover and self._opts["state"] != "disabled")

@@ -1364,7 +1364,11 @@ class ExtrasPanelTest(unittest.TestCase):
         view = self.panel.options_view
         self.assertEqual(set(view.toggles), {"Hover-Scan", "Chancen für den 2. Zug", "Animation", "Mit Windows starten"})
         self.assertEqual(set(view.buttons), {"Starter online laden", "Automatisch", "Von Hand"})
-        self.assertEqual(set(view.choices), {"Speicher lesen", "Texterkennung", "Schnell", "Normal", "Langsam"})
+        self.assertEqual(set(view.choices), {"Speicher lesen", "Texterkennung", "Schnell", "Normal", "Langsam",
+                                             "Auto", "60 Hz", "90 Hz", "120 Hz", "144 Hz"})
+        self.addCleanup(motion.set_rate, "auto")
+        view.choices["120 Hz"].invoke("120")
+        self.assertEqual(self.panel.settings[motion.RATE_KEY], "120")
         self.assertEqual(view.choices["Texterkennung"].value, "ocr")
         view.choices["Speicher lesen"].invoke("memory")
         self.assertTrue(view.is_open)
@@ -1611,6 +1615,97 @@ class ExtrasPanelTest(unittest.TestCase):
     def test_close_button(self):
         self.panel.close()
         self.assertEqual(self.closed, [True])
+
+
+@unittest.skipUnless(HAS_TK, "Tkinter nicht verfügbar")
+class RailTest(unittest.TestCase):
+    """Visuelle und interaktive Eigenschaften der Reiterleiste (unsichtbar getestet)."""
+
+    def setUp(self):
+        from ui_parts import Rail
+        self._was_enabled = motion.enabled()
+        motion.set_enabled(False)
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.root.geometry("300x520")
+        items = [
+            ("Deck", "\uE8A9", lambda: None),
+            ("Combos", "\uE71B", lambda: None),
+            ("Side", "\uE8AB", lambda: None),
+            ("Ash-Prio", "\uEA18", lambda: None),
+            None,
+            ("Matchup", "\uE716", lambda: None),
+            ("Staples", "\uE734", lambda: None),
+            ("Winrate", "\uE9D2", lambda: None),
+            ("Verlauf", "\uE81C", lambda: None),
+            ("Optionen", "\uE713", lambda: None),
+        ]
+        self.rail = Rail(self.root, items, scale=1.0)
+        self.rail.place(x=0, y=0, relheight=1)
+        self.rail.select("Deck")
+        self.root.update_idletasks()
+        # Layout-Höhe explizit setzen, da withdrawn-Fenster unter Windows keine <Configure>-Events senden
+        self.rail._on_configure(mock.Mock(height=520))
+
+    def tearDown(self):
+        motion.set_enabled(self._was_enabled)
+        self.root.destroy()
+
+    def test_pills_and_dividers_stretch_with_open_rail(self):
+        rail = self.rail
+        rail._set_hover("Side")
+        # Zugeklappt: Pill hat Kachelbreite, Trennlinien sind schmal
+        self.assertEqual(rail._images["mark"].width(), rail.closed_width - 12)
+        self.assertEqual(rail._images["hover"].width(), rail.closed_width - 12)
+        closed_divs = [rail.coords(item) for item in rail.find_withtag("divider")]
+        self.assertEqual(len(closed_divs), 2)  # Gruppentrennlinie + Trennlinie über Optionen
+        self.assertTrue(all(x2 == rail.closed_width - 12 for _, _, x2, _ in closed_divs))
+
+        # Aufgeklappt: aktive Pill, Hover-Pill und beide Trennlinien wachsen über die volle Breite mit
+        rail._unfold(1.0)
+        self.assertEqual(int(rail.cget("width")), rail.open_width)
+        self.assertEqual(rail._images["mark"].width(), rail.open_width - 12)
+        self.assertEqual(rail._images["hover"].width(), rail.open_width - 12)
+        open_divs = [rail.coords(item) for item in rail.find_withtag("divider")]
+        self.assertEqual(len(open_divs), 2)
+        self.assertTrue(all(x2 == rail.open_width - 12 for _, _, x2, _ in open_divs))
+
+    def test_active_differs_clearly_from_hover_and_inactive(self):
+        from window_style import FONT, FONT_STRONG, MUTED, TEXT
+        rail = self.rail
+        rail._unfold(1.0)
+        rail._set_hover("Side")
+
+        # Aktiv ("Deck" = Index 0): linker Indikator sichtbar, fette Schrift, TEXT-Farbe
+        self.assertEqual(rail.itemcget("mark", "state"), "normal")
+        self.assertEqual(rail.itemcget("mark_bar", "state"), "normal")
+        self.assertIn(FONT_STRONG, rail.itemcget("name0", "font"))
+        self.assertEqual(rail.itemcget("name0", "fill"), TEXT)
+        self.assertEqual(rail.itemcget("icon0", "fill"), TEXT)
+
+        # Hover ("Side" = Index 2): ruhigere Hover-Pill, reguläre Schrift, weichere Farbe als Aktiv
+        self.assertEqual(rail.itemcget("hover", "state"), "normal")
+        self.assertIn(FONT, rail.itemcget("name2", "font"))
+        self.assertNotIn(FONT_STRONG, rail.itemcget("name2", "font"))
+        self.assertEqual(rail.itemcget("name2", "fill"), rail._hover_fg)
+        self.assertNotEqual(rail.itemcget("name2", "fill"), TEXT)
+        self.assertNotEqual(rail.itemcget("name2", "fill"), MUTED)
+
+        # Inaktiv ("Combos" = Index 1): reguläre Schrift, gedämpfte Farbe
+        self.assertIn(FONT, rail.itemcget("name1", "font"))
+        self.assertEqual(rail.itemcget("name1", "fill"), MUTED)
+
+        # Hover auf aktivem Punkt blendet die Hover-Pill aus
+        rail._set_hover("Deck")
+        self.assertEqual(rail.itemcget("hover", "state"), "hidden")
+
+    def test_edge_switches_from_seam_to_shadow_when_unfolded(self):
+        rail = self.rail
+        self.assertEqual(len(rail.find_withtag("edge")), 1)
+        rail._unfold(1.0)
+        self.assertEqual(len(rail.find_withtag("edge")), 2)
+        rail._unfold(0.0)
+        self.assertEqual(len(rail.find_withtag("edge")), 1)
 
 
 if __name__ == "__main__":

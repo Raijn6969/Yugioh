@@ -28,6 +28,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 from PIL import Image, ImageTk
 
 import card_images
+import motion
 import replay_recorder as rr
 import replay_steps as rs
 from card_stats import CardInfo, MatchEntry, Replay
@@ -55,7 +56,6 @@ CARD_BACK, CARD_BACK_EDGE = "#7a4828", "#3a2010"
 # Schilder und Rahmen: hell = du, rot = Gegner bzw. etwas geht kaputt, gelb = Kosten
 ACT, ACT_OPP, COST = TEXT, BAD, WARN
 RESOLVING = BAD          # Kettenglied, das gerade auflöst, Rahmen von Ziel/Negation/Zerstörung
-FRAME_MS = 33            # Animation: ein Bild alle 33 ms
 LEFT_ROOM = 220          # Platz links vom Feld für Schritt-Text und Ketten-Leiste (bei 1080p)
 SPEEDS = (0.5, 1.0, 1.5, 2.0, 4.0)   # Wiedergabe-Tempo, der Knopf schaltet der Reihe nach weiter
 FIRST, BACK, NEXT, LAST = "\uE892", "\uE76B", "\uE76C", "\uE893"   # Symbole der Bedienung
@@ -847,7 +847,11 @@ class DuelView:
     def _ensure_job(self) -> None:
         """Genau ein Job: läuft schon einer, wird kein zweiter angelegt."""
         if self._job is None and not self.closed:
-            self._job = self.win.after(FRAME_MS, self._loop)
+            if self._anim is not None:
+                self._job = motion.Frame(self.win, self._loop)
+            else:
+                wait = max(1, round((self._next_at - time.perf_counter()) * 1000))
+                self._job = self.win.after(wait, self._loop)
 
     def _loop(self) -> None:
         """Ein Takt: Animation weiterzeichnen oder beenden, beim Abspielen den nächsten Schritt starten."""
@@ -893,7 +897,9 @@ class DuelView:
             self.draw()
 
     def _cancel_job(self) -> None:
-        if self._job is not None:
+        if isinstance(self._job, motion.Frame):
+            self._job.cancel()
+        elif self._job is not None:
             try:
                 self.win.after_cancel(self._job)
             except tk.TclError:
