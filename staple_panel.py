@@ -59,7 +59,7 @@ class StaplePanel:
         self.font_small = font(SIZE_SMALL, s)
         self.font_small_bold = font(SIZE_SMALL, s, bold=True)
         self.font_head = font(SIZE_TITLE, s, bold=True)
-        self.font_big = font(SIZE_NUM, s, bold=True, mono=True)
+        self.font_big = font(SIZE_NUM, s, bold=True)
         self.photos = card_images.PhotoCache(master, (int(CARD_SIZE[0] * s), int(CARD_SIZE[1] * s)), image_folder)
         self._tip: Optional[tk.Toplevel] = None
 

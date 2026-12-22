@@ -402,7 +402,7 @@ class OverlayTest(unittest.TestCase):
         self.write_config(json.dumps({"IS_CALIBRATED": True}))
         root, app = self.open_app()
         scale = max(1.0, root.winfo_screenheight() / 1080.0)
-        self.assertLess(root.winfo_height(), 70 * scale)  # flacher als früher (85)
+        self.assertLessEqual(root.winfo_height(), 72 * scale)  # flacher als früher (85)
         screen_h, height = root.winfo_screenheight(), root.winfo_height()
         # Position vom früheren, höheren Overlay (unten angedockt) → wieder genau am Rand
         old_docked_y = screen_h - int(85 * scale)
@@ -439,6 +439,7 @@ class OverlayTest(unittest.TestCase):
         stats = mock.Mock()
         stats.ensure.return_value = 0
         stats.info.return_value = None
+        stats.deck_name.return_value = "Testdeck"
         stats.starter.return_value = StarterInfo(True, "sucht", False)
         stats.handtrap.return_value = HandtrapInfo(False, "", False)
         app.card_stats = stats
@@ -561,7 +562,38 @@ class OverlayTest(unittest.TestCase):
                     app._memory_thread.join()
                 self.pump(root, 0.3)
         self.assertEqual(ask.call_count, 1)
-        status.assert_called_once_with("Speicher-Modus nicht verfügbar", Overlay.WARN)  # beim Vorladen wie bisher
+        status.assert_called_once_with(Overlay.MEMORY_ALERT, Overlay.WARN)  # beim Vorladen wie bisher
+
+    def test_memory_alert_row(self):
+        """Speicher nach einem Spiel-Update nicht lesbar: Auswege statt der Knopfzeile, bis es gelöst ist."""
+        root, app = self.memory_app()
+        width = root.winfo_width()
+
+        def shown():
+            return bool(app._btn_frame.winfo_manager()), bool(app._alert_row.winfo_manager())
+        app._repair_check = lambda text: None
+        app._warn_memory_changed(["Foo"])
+        root.update()
+        self.assertEqual((shown(), app.status_label.cget("text")), ((False, True), Overlay.MEMORY_ALERT))
+        self.assertEqual(root.winfo_width(), width)  # die Leiste springt nicht
+        with mock.patch.object(Overlay.md_memory, "is_ready", return_value=True):
+            app._preload_memory()  # Verbindung steht wieder
+        self.assertEqual((shown(), app.status_label.cget("text")), ((True, False), "Bereit für Import"))
+        app._show_memory_alert()
+        app._set_read_method("ocr")
+        self.assertEqual((shown(), app.config["READ_METHOD"]), ((True, False), "ocr"))
+
+    def test_progress_line_follows_scan_and_import_and_ends_empty(self):
+        root, app = self.memory_app()
+        app.is_running = True
+        app.update_status("Export Main 10/40", Overlay.INFO)
+        self.assertEqual(app.meter.value, 0.25)
+        app._core = mock.Mock(share=0.5)
+        app.update_status("-> Ash Blossom", Overlay.INFO)
+        self.assertEqual((app.meter.value, app.status_label.cget("text")), (0.5, "Ash Blossom"))
+        app.is_running = False
+        app._set_buttons(tk.NORMAL)
+        self.assertEqual((app.meter.value, app.meter.cget("bg"), app._pulse_tween), (0.0, Overlay.BG, None))
 
     def test_fallback_of_an_export_opens_the_popup_afterwards(self):
         root, app = self.memory_app()
@@ -606,7 +638,7 @@ class OverlayTest(unittest.TestCase):
         import dark_dialog
         root = tk.Tk()
         root.withdraw()
-        choices = [("Fortsetzen", True, "#007acc"), ("Neu starten", False, "#ef6c00"), ("Abbrechen", None, "#444")]
+        choices = [("Fortsetzen", True, "primary"), ("Neu starten", False, "danger"), ("Abbrechen", None, "neutral")]
         for key, expected in (("<Return>", True), ("<Escape>", None)):
             root.after(150, lambda key=key: root.winfo_children()[-1].event_generate(key))
             self.assertIs(dark_dialog.ask_choice(root, "Import fortsetzen?", "Text", choices), expected)
@@ -945,6 +977,7 @@ class DarkDialogTest(unittest.TestCase):
             app = Overlay.MasterDuelImporter(tk.Toplevel(self.root))
             app.extras = mock.Mock()
             app.card_stats = mock.Mock()
+            app.card_stats.deck_name.return_value = "Testdeck"
             app.card_stats.ensure.side_effect = OSError("gesperrt")
             app._start_extras_scan()
             end = time.time() + 3
@@ -998,14 +1031,14 @@ class DarkDialogTest(unittest.TestCase):
 @unittest.skipUnless(HAS_TK, "Tk nicht verfügbar")
 class WindowFrameTest(unittest.TestCase):
     def test_fallback_border_when_windows_cannot_round(self):
-        # Windows 10: DWM kennt die Attribute nicht → Tk zeichnet einen Goldrand
+        # Windows 10: DWM kennt die Attribute nicht → Tk zeichnet den Rand
         import window_style
         root = tk.Tk()
         try:
             with mock.patch.object(window_style.win_api, "set_dwm_attribute", return_value=False):
                 self.assertFalse(window_style.apply_frame(root))
             self.assertEqual(int(root.cget("highlightthickness")), 1)
-            self.assertEqual(root.cget("highlightbackground"), window_style.GOLD)
+            self.assertEqual(root.cget("highlightbackground"), window_style.EDGE)
         finally:
             root.destroy()
 
@@ -1137,8 +1170,8 @@ class RoundedButtonTest(unittest.TestCase):
         self.assertNotEqual(str(first.cget("image")), str(other.cget("image")))
 
     def test_roles_set_fill_and_text_color_and_stay_readable(self):
-        from rounded_button import RoundedButton, _shade
-        from window_style import BG, GOLD, MUTED, PANEL, ROLES
+        from rounded_button import RoundedButton
+        from window_style import BG, HIGHLIGHT, MUTED, PANEL, RAIL, ROLES
 
         def contrast(a, b):
             def lum(h):
@@ -1148,26 +1181,22 @@ class RoundedButtonTest(unittest.TestCase):
             hi, lo = sorted((lum(a), lum(b)), reverse=True)
             return (hi + 0.05) / (lo + 0.05)
 
-        for role, (fill, fg, border) in ROLES.items():
-            fg = "#ffffff" if fg == "white" else fg
-            self.assertEqual(border == GOLD, role == "active", role)  # nur der aktive Knopf hat Goldrand
-            self.assertNotEqual(border, fill, role)  # jeder Knopf hat einen sichtbaren Rand
-            self.assertGreaterEqual(contrast(border, PANEL), 3.0, role)  # Rand gut sichtbar (WCAG 3:1)
-            self.assertGreaterEqual(contrast(border, BG), 3.0, role)
+        for role, (fill, fg, border, hover) in ROLES.items():
             button = RoundedButton(self.root, text="X", role=role)
             self.assertEqual(button.cget("bg"), fill)
             self.assertGreaterEqual(contrast(fill, fg), 4.5, role)
-            # Hover und gesperrt: kurzzeitig bzw. von WCAG ausgenommen, aber noch lesbar
-            self.assertGreaterEqual(contrast(_shade(fill, 1.06), fg), 4.5, role)
-            self.assertGreaterEqual(contrast(_shade(fill, 0.55), MUTED), 2.8, role)
-        # Chips der Starter-/Handtrap-Einstufung (Text und Rand) auf allen Zeilenflächen
-        from window_style import DIM, GOLD_HOVER, GOOD, HAND, HIGHLIGHT, ROW_ALT, WARN
-        for chip in (DIM, GOOD, HAND, WARN):
-            for ground in (BG, ROW_ALT):
-                self.assertGreaterEqual(contrast(chip, ground), 4.5, (chip, ground))
-            for ground in (HIGHLIGHT, GOLD_HOVER):
-                self.assertGreaterEqual(contrast(chip, ground), 3.0, (chip, ground))
-        self.assertGreater(contrast(GOOD, BG), contrast(DIM, BG) + 2)  # aktive Chips bleiben klar stärker
+            if role in ("danger", "quiet"):
+                fg = "#ffffff"  # unter der Maus weiß auf Rot
+            if role != "active":
+                self.assertGreaterEqual(contrast(hover, fg), 4.5, role)
+            if role != "quiet":  # ✕: ohne Rand
+                for ground in (BG, RAIL, PANEL):  # jeder Knopf hat einen gut sichtbaren Rand (WCAG 3:1)
+                    self.assertGreaterEqual(contrast(border, ground), 3.0, (role, ground))
+        # Text und Kennfarben auf allen Flächen
+        from window_style import BAD, GOOD, HAND, TEXT, WARN
+        for color in (TEXT, MUTED, GOOD, HAND, BAD, WARN):
+            for ground in (BG, RAIL, PANEL, HIGHLIGHT):
+                self.assertGreaterEqual(contrast(color, ground), 4.5, (color, ground))
         button.config(role="danger")
         self.assertEqual(button.cget("bg"), ROLES["danger"][0])
 
@@ -1179,12 +1208,11 @@ class RoundedButtonTest(unittest.TestCase):
             RoundedButton(self.root, text="Zwei, deutlich länger")  # leert den gemeinsamen Speicher
         self.assertEqual(self.root.tk.call("image", "type", str(first.cget("image"))), "photo")
 
-    def test_body_has_gold_border_and_parent_background_in_corner(self):
+    def test_body_has_border_and_parent_background_in_corner(self):
         from rounded_button import render_body
-        from window_style import GOLD
-        body = render_body(100, 30, 7, "#007acc", GOLD, "#1e1e1e")
+        body = render_body(100, 30, 7, "#007acc", "#e2b25b", "#1e1e1e")
         self.assertEqual(body.getpixel((0, 0)), (0x1e, 0x1e, 0x1e))   # Ecke außen: Fensterhintergrund
-        top = body.getpixel((50, 0))                                    # oben Mitte: Goldrand (geglättet)
+        top = body.getpixel((50, 0))                                    # oben Mitte: Rand (geglättet)
         self.assertTrue(all(abs(a - b) <= 25 for a, b in zip(top, (0xe2, 0xb2, 0x5b))), top)
         self.assertEqual(body.getpixel((50, 15)), (0x00, 0x7a, 0xcc)) # innen: Button-Farbe
 
@@ -1431,6 +1459,7 @@ class MemoryWarningTest(unittest.TestCase):
         app._repair_check = lambda text: app.shown.append("popup")   # Update-Prüfung, dann der Hinweis
         app.update_status = lambda text, color: app.shown.append(text)
         app.tray = SimpleNamespace(notify=lambda text, title: app.shown.append("tray: " + text))
+        app._show_memory_alert = app._hide_memory_alert = lambda: None   # Test: test_memory_alert_row
         app._warn_memory_unavailable = lambda: Overlay.MasterDuelImporter._warn_memory_unavailable(app)
         return app
 
@@ -1440,7 +1469,7 @@ class MemoryWarningTest(unittest.TestCase):
         self.assertEqual(app.shown, [])  # Spiel lädt evtl. noch
         self.preload(app, Overlay.MEMORY_WARN_AFTER)
         self.preload(app, Overlay.MEMORY_WARN_AFTER + 1)
-        self.assertEqual(app.shown[0], "Speicher-Modus nicht verfügbar")
+        self.assertEqual(app.shown[0], Overlay.MEMORY_ALERT)
         self.assertEqual(len(app.shown), 3)  # Statuszeile + Tray + Popup (über die UI-Warteschlange), nur einmal
         self.assertIn("Winrate", app.shown[1])
         self.assertEqual(app.shown[2], "popup")

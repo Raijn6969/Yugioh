@@ -4,18 +4,18 @@ Dunkle Scrollleiste für alle Fenster.
 tk.Scrollbar ist unter Windows ein natives Element und ignoriert Farben – es bliebe die helle Standardleiste
 (weißer Balken, grauer Griff). DarkScrollbar ist ein Canvas mit derselben Schnittstelle (set/command), also ein
 1:1-Ersatz: schmale Laufbahn im Fensterhintergrund, abgerundeter Griff, der beim Darüberfahren heller wird und
-beim Ziehen golden. Ist alles sichtbar, fehlt der Griff – die Leiste behält aber ihre Breite (Layouts rechnen
+beim Ziehen weiß. Ist alles sichtbar, fehlt der Griff – die Leiste behält aber ihre Breite (Layouts rechnen
 mit winfo_reqwidth()).
 """
 
 import tkinter as tk
 from typing import Callable, Optional
 
-from window_style import GOLD, NEUTRAL
+from window_style import EDGE, HIGHLIGHT, TEXT
 
-HANDLE = NEUTRAL
-HANDLE_HOVER = "#6a6a6a"
-HANDLE_DRAG = GOLD
+HANDLE = HIGHLIGHT
+HANDLE_HOVER = EDGE
+HANDLE_DRAG = TEXT
 
 
 def _wheel_all(event) -> Optional[str]:

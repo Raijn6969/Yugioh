@@ -1,10 +1,11 @@
 """
-Abgerundete Buttons mit dünnem Goldrand (passend zu den Fensterrahmen).
+Abgerundete Knöpfe mit dünnem, gut sichtbarem Rand (Nachbarn bleiben klar getrennt).
 
 Tk-Buttons können keine runden Ecken. Deshalb zeichnet Pillow den Button-Körper geglättet
 (4-fach vergrößert, dann verkleinert) als Bild, und Tk legt den Text scharf darüber.
 Verhält sich nach außen wie ein tk.Button: config(text=, bg=, fg=, state=, command=),
 cget(...), invoke(). Mit menu=… öffnet ein Klick stattdessen ein Auswahlmenü (nach oben).
+Unter der Maus blendet die Füllung weich über, beim Drücken wird der Knopf einen Pixel kleiner.
 """
 
 import tkinter as tk
@@ -12,11 +13,13 @@ import tkinter.font as tkfont
 
 from PIL import Image, ImageDraw, ImageTk
 
-from window_style import LINE, MUTED, NEUTRAL, ROLES, SIZE_SMALL, font as window_font
+import motion
+from window_style import (EDGE, MUTED, PANEL, RADIUS, ROLES, SIZE_SMALL, SIZE_TEXT, TEXT, font as window_font,
+                          icon_font)
 
 SUPERSAMPLE = 4  # Zeichen-Vergrößerung für glatte Rundungen
-BORDER_PX = 1.5  # Randstärke in Pixel (bei Maßstab 1)
-SHARED_MAX = 300  # so viele verschiedene Körper (Größe/Farbe) hält der gemeinsame Zwischenspeicher je Fenster-Wurzel
+SHARED_MAX = 400  # so viele verschiedene Körper (Größe/Farbe) hält der gemeinsame Zwischenspeicher je Fenster-Wurzel
+FADE_STEPS = 4   # Zwischenfarben beim Überblenden (jede ist ein Bild im gemeinsamen Speicher)
 
 
 def _shade(hex_color: str, factor: float) -> str:
@@ -29,32 +32,52 @@ def _shade(hex_color: str, factor: float) -> str:
     return "#" + "".join(f"{max(0, min(255, round(c))):02x}" for c in channels)
 
 
-def render_body(width: int, height: int, radius: int, fill: str, border: str, background: str) -> Image.Image:
-    """Button-Körper: abgerundetes Rechteck mit Rand (BORDER_PX), geglättet, auf dem Hintergrund des Fensters."""
+def render_body(width: int, height: int, radius: int, fill: str, border: str, background: str,
+                inset: int = 0) -> Image.Image:
+    """Abgerundetes Rechteck mit 1-px-Rand, geglättet, auf dem Hintergrund des Fensters. inset: ringsum so viele
+    Pixel kleiner (gedrückter Knopf)."""
     s = SUPERSAMPLE
-    edge = round(BORDER_PX * s)
     image = Image.new("RGB", (width * s, height * s), background)
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle([0, 0, width * s - 1, height * s - 1], radius=radius * s, fill=border)
-    draw.rounded_rectangle([edge, edge, width * s - 1 - edge, height * s - 1 - edge],
-                           radius=max(0, radius * s - edge), fill=fill)
+    o = inset * s
+    draw.rounded_rectangle([o, o, width * s - 1 - o, height * s - 1 - o], radius=radius * s, fill=border)
+    if fill != border:
+        o += s
+        draw.rounded_rectangle([o, o, width * s - 1 - o, height * s - 1 - o], radius=max(0, (radius - 1) * s),
+                               fill=fill)
     return image.resize((width, height), Image.LANCZOS)
 
 
+def shared_body(widget: tk.Misc, width: int, height: int, radius: int, fill: str, border: str, background: str,
+                inset: int = 0) -> ImageTk.PhotoImage:
+    """render_body als Tk-Bild; gleich aussehende Flächen teilen sich eines. Der Aufrufer hält den Verweis."""
+    shared = widget._root().__dict__.setdefault("_rounded_bodies", {})
+    key = (width, height, radius, fill, border, background, inset)
+    if key not in shared:
+        if len(shared) >= SHARED_MAX:
+            shared.clear()
+        shared[key] = ImageTk.PhotoImage(render_body(*key), master=widget)
+    return shared[key]
+
+
 class RoundedButton(tk.Label):
-    def __init__(self, master, text: str = "", command=None, bg: str = NEUTRAL, fg: str = "white",
-                 font=None, border: str = LINE, padx: int = 12, pady: int = 4, radius: int = 7,
+    def __init__(self, master, text: str = "", command=None, bg: str = PANEL, fg: str = TEXT,
+                 font=None, border: str = EDGE, padx: int = 12, pady: int = 4, radius: int = RADIUS,
                  menu=None, min_width: int = 0, role: str = "", **_ignored):
+        hover = _shade(bg, 1.1)
         if role:
-            bg, fg, border = ROLES[role]
+            bg, fg, border, hover = ROLES[role]
         self._background = master.cget("bg")
         super().__init__(master, text=text, compound="center", bd=0, highlightthickness=0, padx=0, pady=0,
-                         bg=self._background, cursor="hand2", font=font)
-        self._opts = {"text": text, "fill": bg, "fg": fg, "border": border, "command": command,
+                         bg=self._background, cursor="hand2", font=font or window_font(SIZE_TEXT, bold=True))
+        self._opts = {"text": text, "fill": bg, "fg": fg, "border": border, "hover": hover, "command": command,
                       "menu": menu, "state": "normal"}
+        self._quiet = role == "quiet"  # ohne Rand; Füllung in Ruhe = Hintergrund des Elternfensters
         self._padx, self._pady, self._radius, self._min_width = padx, pady, radius, min_width
         self._hover = self._pressed = False
-        self._images = {}  # Cache: Größe/Farben → PhotoImage (Referenzen halten!)
+        self._glow = 0.0       # 0 = Ruhefarbe, 1 = Farbe unter der Maus
+        self._fade = None
+        self._image = None     # Referenz halten, sonst räumt Python das Bild weg
 
         self.bind("<Enter>", lambda e: self._set_hover(True))
         self.bind("<Leave>", lambda e: self._set_hover(False))
@@ -71,9 +94,12 @@ class RoundedButton(tk.Label):
         redraw = False
         for key in list(kw):
             if key == "role":
-                self._opts["fill"], self._opts["fg"], self._opts["border"] = ROLES[kw.pop(key)]
+                role = kw.pop(key)
+                self._quiet = role == "quiet"
+                (self._opts["fill"], self._opts["fg"], self._opts["border"], self._opts["hover"]) = ROLES[role]
             elif key in ("bg", "background"):
                 self._opts["fill"] = kw.pop(key)
+                self._opts["hover"] = _shade(self._opts["fill"], 1.1)
             elif key in ("fg", "foreground"):
                 self._opts["fg"] = kw.pop(key)
             elif key in ("text", "border"):
@@ -101,7 +127,7 @@ class RoundedButton(tk.Label):
             return self._opts["fill"]
         if key in ("fg", "foreground"):
             return self._opts["fg"]
-        if key in ("text", "state", "command"):
+        if key in ("text", "state", "command", "border"):
             return self._opts[key]
         if key == "menu":
             return str(self._opts["menu"]) if self._opts["menu"] is not None else ""
@@ -118,36 +144,40 @@ class RoundedButton(tk.Label):
 
     # ── Zeichnen und Maus ──
     def _redraw(self):
-        fill, border, fg = self._opts["fill"], self._opts["border"], self._opts["fg"]
+        fill, border, fg, hover = (self._opts[k] for k in ("fill", "border", "fg", "hover"))
+        if self._quiet:
+            fill = border = self._background
         if self._opts["state"] == "disabled":
-            fill, border, fg = _shade(fill, 0.55), _shade(border, 0.45), MUTED
-        elif self._pressed:
-            fill = _shade(fill, 0.8)
-        elif self._hover:
-            fill, border = _shade(fill, 1.06), _shade(border, 1.5)  # Füllung kaum heller: Textkontrast
+            fg = motion.mix(fill, MUTED if fg == TEXT else fg, 0.55)
+            border = motion.mix(fill, border, 0.35)
+        elif self._glow:
+            glow = round(self._glow * FADE_STEPS) / FADE_STEPS
+            danger = self._opts["hover"] == ROLES["danger"][3]
+            border = motion.mix(border, self._opts["hover"] if danger or self._quiet else TEXT, glow)
+            fill = motion.mix(fill, hover, glow)
+            if danger:
+                fg = motion.mix(fg, "#ffffff", glow)
 
         font = tkfont.Font(font=super().cget("font"))
         width = max(self._min_width, font.measure(self._opts["text"]) + 2 * self._padx)
         height = font.metrics("linespace") + 2 * self._pady
-        key = (width, height, fill, border)
-        if key not in self._images:
-            # Gleich aussehende Knöpfe teilen sich ein Bild (Listen mit hunderten Knöpfen); der eigene Verweis hält es
-            shared = self._root().__dict__.setdefault("_rounded_bodies", {})
-            shared_key = key + (self._radius, self._background)
-            if shared_key not in shared:
-                if len(shared) >= SHARED_MAX:
-                    shared.clear()
-                shared[shared_key] = ImageTk.PhotoImage(
-                    render_body(width, height, self._radius, fill, border, self._background), master=self)
-            self._images[key] = shared[shared_key]
-        super().configure(image=self._images[key], text=self._opts["text"], fg=fg,
+        self._image = shared_body(self, width, height, self._radius, fill, border, self._background,
+                                  int(self._pressed))
+        super().configure(image=self._image, text=self._opts["text"], fg=fg,
                           width=width, height=height, cursor="arrow" if self._opts["state"] == "disabled" else "hand2")
+
+    def _set_glow(self, value: float):
+        self._glow = value
+        self._redraw()
 
     def _set_hover(self, hover: bool):
         self._hover = hover
         if not hover:
             self._pressed = False
-        self._redraw()
+        if self._fade is not None:
+            self._fade.cancel()
+        start, end = self._glow, float(hover and self._opts["state"] != "disabled")
+        self._fade = motion.tween(self, motion.QUICK, lambda q: self._set_glow(start + (end - start) * q))
 
     def _on_press(self, _event):
         if self._opts["state"] != "disabled":
@@ -163,7 +193,7 @@ class RoundedButton(tk.Label):
 
     def _post_menu(self):
         menu = self._opts["menu"]
-        if hasattr(menu, "popup_above"):  # DarkMenu (dunkel, Goldrand)
+        if hasattr(menu, "popup_above"):  # DarkMenu
             return menu.popup_above(self)
         menu.update_idletasks()
         x, y = self.winfo_rootx(), self.winfo_rooty() - menu.winfo_reqheight()  # nach oben aufklappen
@@ -173,8 +203,13 @@ class RoundedButton(tk.Label):
             menu.grab_release()
 
 
-def close_button(parent, command, scale: float = 1.0, font=None) -> RoundedButton:
-    """Das ✕ (schließen/beenden) aller Fenster in der Rolle "danger"; packen/platzieren macht der Aufrufer."""
-    return RoundedButton(parent, text="✕", command=command, role="danger",
-                         font=font or window_font(SIZE_SMALL, scale, bold=True), padx=int(9 * scale),
-                         pady=int(2 * scale), radius=int(6 * scale))
+def close_button(parent, command, scale: float = 1.0) -> RoundedButton:
+    """Das ✕ (schließen/beenden) aller Fenster: ohne Rand, unter der Maus rot; packen/platzieren macht der Aufrufer."""
+    return icon_button(parent, "\uE8BB", command, scale, role="quiet", size=SIZE_SMALL - 1)
+
+
+def icon_button(parent, glyph: str, command, scale: float = 1.0, role: str = "neutral",
+                size: int = SIZE_TEXT) -> RoundedButton:
+    """Knopf nur mit Symbol (Segoe MDL2 Assets); der Aufrufer gibt ihm einen Tooltip."""
+    return RoundedButton(parent, text=glyph, command=command, role=role, font=icon_font(size, scale),
+                         padx=int(8 * scale), pady=int(7 * scale))

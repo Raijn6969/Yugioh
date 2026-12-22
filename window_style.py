@@ -1,6 +1,6 @@
 """
 Einheitlicher Fensterrahmen für Overlay, Meldungen und Kalibrierung: runde Ecken und ein
-dünner Rand in Gold (wie die Rückseite der Karten). Unter Windows 11 zeichnet Windows selbst
+dünner heller Rand. Unter Windows 11 zeichnet Windows selbst
 (DWM) – gestochen scharf und auch bei halbtransparenten Fenstern. Unter Windows 10 gibt
 es keine runden Ecken; dann zeichnet Tk einen gleichfarbigen 1-px-Rand.
 """
@@ -10,49 +10,50 @@ from typing import Optional, Tuple
 
 import win_api
 
-# Gemeinsame Palette (nur Konstanten); Szenenfarben von duel_view/hover_card bleiben dort.
-# Stil "Sammelalbum": warme Brauntöne und Gold der Kartenrückseite.
-BG = "#22160f"          # Hintergrund
-PANEL = "#2d1e14"       # Fläche (Kopfzeile, Kachel, Menü, Popup)
-LINE = "#4a3322"        # Rand, Trenner, Scrollgriff
-TEXT = "#f1e6d3"
-MUTED = "#b19a80"       # Text gedämpft
-GOLD = "#e2b25b"        # Akzent (Titel, Fokus, aktiv)
-GOLD_HOVER = "#4f3718"  # dunkles Gold für Hover/aktive Fläche (Gold darauf auch im Hover ≥ 4,5:1)
-AMBER = "#d08a35"       # Akzent: Anzahl ×N, Häkchen-Füllung, Hauptknopf
-INFO = "#8cc8e8"
-GOOD = "#9fd37f"
-WARN = "#ffb347"
-BAD = "#f08a7a"
-HAND = "#f08a7a"        # Handtrap
-DIM = "#9a8468"         # nicht zutreffende Einstufung (≥ 4,5:1 auf BG/ROW_ALT, ≥ 3:1 auf HIGHLIGHT/GOLD_HOVER)
-ROW_ALT = "#2a1c13"     # Zeilenton (jede zweite Zeile)
-HIGHLIGHT = "#4d3520"   # hervorgehobene Zeile
-PRIMARY = "#8a5019"     # Knopffüllungen: Hauptaktion, neutral, Export, Gefahr/Schließen (weiß darauf ≥ 4,5:1)
-NEUTRAL = "#3d2a1c"
-SUCCESS = "#2e7d32"
-DANGER = "#cc0000"
-DECK = "#5e35b1"        # Deck-Knopf der Hauptleiste (weiß darauf 8:1)
+# Gemeinsame Palette, Stil "Kartenwand": neutrales Anthrazit, damit die Kartenbilder die Farbe bringen.
+# Jede Farbe hat genau eine Bedeutung: Grün = Starter/Sieg, Blau = Handtrap, Rot = Niederlage/schlecht/Gegner,
+# Gelb = Hinweis. Grün und Blau bleiben auch bei Rot-Grün-Schwäche unterscheidbar.
+BG = "#1f2023"          # Hintergrund
+RAIL = "#17181a"        # Symbolleiste, Leiste unten, Eingabefelder, Laufbahn der Umschalter
+PANEL = "#2c2e33"       # Fläche (Knopf, Kachel, Menü)
+HIGHLIGHT = "#3a3d43"   # aktiv/ausgewählt, Fläche unter der Maus
+TRACK = "#4a4e56"       # leerer Teil eines Balkens (auf BG, RAIL und PANEL sichtbar)
+EDGE = "#7b8089"        # Rand von Knöpfen und Umschaltern (≥ 3:1 auf BG, RAIL und PANEL)
+LINE = "#33353a"        # Trennlinie zwischen Zeilen
+TEXT = "#f3f2ee"
+MUTED = "#a6a9b0"       # Text gedämpft
+INK = "#17181a"         # Schrift auf hellen Flächen (Hauptknopf, Schilder)
+GOOD = "#7fd08a"        # Starter, Sieg, geklappt
+HAND = "#6fb1f0"        # Handtrap
+BAD = "#ff8d80"         # Niederlage, schlecht, Gegner
+WARN = "#e9bd62"        # Hinweis, Favorit
+INFO = TEXT             # laufender Vorgang
+DANGER = "#c93a35"      # Schließen/Löschen unter der Maus (weiß darauf ≥ 4,5:1)
 # Rahmenfarben der Karten (Bildrand): Schlüssel = CardInfo.frame klein, Präfix genügt; sonst Monster
 FRAME_COLORS = {"monster": "#c4733a", "spell": "#18897b", "trap": "#9c3f78", "fusion": "#8a63c9",
                 "synchro": "#d8d8d8", "xyz": "#5a5a5a", "link": "#2a5d9c", "ritual": "#4f7fc4"}
-# Knopfrollen für RoundedButton(role=…): (Füllung, Schrift, Rand). "ruhig + Akzent": Navigation neutral, der aktive
-# Knopf gold, Farbe nur für Hauptaktion (primary/success/accent) und Gefahr.
-# Der Rand ist heller als die Füllung und hat gegen PANEL und BG mindestens 3:1 (WCAG für Bedienelemente);
-# "nav" (Reiter, Menü: auf PANEL) und "link" (Fuß: auf BG) haben gedämpfte Schrift mit ruhigem Rand.
-ROLES = {"primary": (PRIMARY, "white", AMBER), "neutral": (NEUTRAL, TEXT, "#8a6a4a"),
-         "success": (SUCCESS, "white", "#6fbf73"), "danger": (DANGER, "white", BAD),
-         "active": (GOLD_HOVER, GOLD, GOLD), "deck": (DECK, "white", "#a58be0"),
-         "nav": (PANEL, MUTED, "#8a6a4a"), "link": (BG, MUTED, "#8a6a4a"), "accent": (AMBER, BG, "#e9b06a")}
+# UMBAU: alte Namen, bis alle Fenster umgestellt sind
+GOLD, GOLD_HOVER, AMBER, DIM, ROW_ALT = TEXT, HIGHLIGHT, TEXT, MUTED, BG
+PRIMARY, NEUTRAL, SUCCESS, DECK = TEXT, PANEL, TEXT, PANEL
+SIZE_BIG = 26
+# Knopfrollen für RoundedButton(role=…): (Füllung, Schrift, Rand, Füllung unter der Maus). Höchstens ein "primary" je
+# Ansicht. Jeder Knopf hat einen sichtbaren Rand, damit Nachbarn klar getrennt sind; nur "quiet" (✕) hat keinen.
+ROLES = {"primary": (TEXT, INK, TEXT, "#ffffff"), "neutral": (PANEL, TEXT, EDGE, HIGHLIGHT),
+         "active": (HIGHLIGHT, TEXT, TEXT, TRACK), "danger": (PANEL, TEXT, EDGE, DANGER),
+         "quiet": (BG, MUTED, BG, DANGER)}
 
-# Schrift: Segoe UI, Überschriften Sitka Text (Serife), Kennzahlen Consolas; Größen in pt bei 1080p (× Maßstab s)
+# Schrift: Franklin Gothic Medium für Namen, Zahlen und Knöpfe, Segoe UI für Erklärungen – beide in jedem Windows.
+# Größen in pt bei 1080p (× Maßstab s); nur diese Stufen verwenden
 FONT = "Segoe UI"
-FONT_SERIF = "Sitka Text"
-FONT_MONO = "Consolas"
-SIZE_TITLE = 12
-SIZE_TEXT = 10
+FONT_STRONG = "Franklin Gothic Medium"
+FONT_ICON = "Segoe MDL2 Assets"
 SIZE_SMALL = 9         # nie kleiner
-SIZE_NUM = 18          # Kennzahl
+SIZE_TEXT = 10
+SIZE_TITLE = 12
+SIZE_HEAD = 14         # Titel der Ansicht
+SIZE_NUM = 20          # Kennzahl
+SIZE_HUGE = 44         # die eine große Zahl (Winrate)
+RADIUS_SMALL, RADIUS, RADIUS_BIG = 2, 4, 6   # Karten/Balken, Knöpfe/Zeilen, Flächen
 
 
 def frame_color(frame: Optional[str]) -> str:
@@ -62,9 +63,13 @@ def frame_color(frame: Optional[str]) -> str:
                 FRAME_COLORS["monster"])
 
 
-def font(size: int, scale: float = 1.0, bold: bool = False, mono: bool = False, serif: bool = False) -> tuple:
-    """Tk-Schrift (Familie, Größe, [fett]); die Größe wird wie bisher mit int(Basis * Maßstab) gerundet."""
-    return (FONT_MONO if mono else FONT_SERIF if serif else FONT, int(size * scale)) + (("bold",) if bold else ())
+def font(size: int, scale: float = 1.0, bold: bool = False) -> tuple:
+    """Tk-Schrift (Familie, Größe). bold = Name, Zahl oder Knopf (kräftige Schrift), sonst ruhiger Lesetext."""
+    return FONT_STRONG if bold else FONT, int(size * scale)
+
+
+def icon_font(size: int, scale: float = 1.0) -> tuple:
+    return FONT_ICON, int(size * scale)
 
 
 def _colorref(hex_color: str) -> int:
@@ -73,7 +78,7 @@ def _colorref(hex_color: str) -> int:
     return (b << 16) | (g << 8) | r
 
 
-def apply_frame(window: tk.Misc, color: str = GOLD) -> bool:
+def apply_frame(window: tk.Misc, color: str = EDGE) -> bool:
     """
     Gibt einem rahmenlosen Fenster (overrideredirect) runde Ecken und einen farbigen Rand.
     Aufrufen, nachdem das Fenster angezeigt wurde. Returns: True, wenn Windows den Rahmen
@@ -141,8 +146,8 @@ def show_tip(master: tk.Misc, text: str, x: int, y: int, scale: float = 1.0) -> 
     tip = tk.Toplevel(master)
     tip.overrideredirect(True)
     tip.attributes("-topmost", True)
-    tk.Label(tip, text=text, fg=TEXT, bg=PANEL, font=font(SIZE_SMALL, scale), padx=int(8 * scale),
-             pady=int(4 * scale), bd=1, relief=tk.SOLID, justify=tk.LEFT).pack()
+    tk.Label(tip, text=text, fg=INK, bg=TEXT, font=font(SIZE_SMALL, scale, bold=True), padx=int(9 * scale),
+             pady=int(3 * scale), bd=0, justify=tk.LEFT).pack()
     tip.geometry(f"+{x}+{y}")
     return tip
 

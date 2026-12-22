@@ -51,7 +51,7 @@ class ReviewPanel:
         self.font_small = font(SIZE_SMALL, s)
         self.font_small_bold = font(SIZE_SMALL, s, bold=True)
         self.font_head = font(SIZE_TITLE, s, bold=True)
-        self.font_big = font(SIZE_NUM, s, bold=True, mono=True)
+        self.font_big = font(SIZE_NUM, s, bold=True)
 
         self.win = tk.Frame(master, bg=BG)  # deckt die Winrate-Ansicht (winrate_panel platziert es)
         self._build()

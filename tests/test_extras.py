@@ -15,13 +15,13 @@ from PIL import Image, ImageDraw
 import deck_analysis
 import deck_export
 import md_layout
+import motion
 from card_db import CardMatch
 from card_stats import CardInfo, CardStatsDB, HandtrapInfo, StarterInfo
 from draw_odds import p_at_least, p_exactly
 from handtrap_rules import classify_handtrap
 from starter_rules import classify
-from window_style import (AMBER, DIM, FRAME_COLORS, GOLD, GOLD_HOVER, GOOD, HAND, HIGHLIGHT, PANEL, ROLES, WARN,
-                          frame_color)
+from window_style import GOLD
 
 try:
     import tkinter as tk
@@ -736,17 +736,22 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertEqual((self.panel.win.winfo_x(), self.panel.win.winfo_y()), (area["left"], area["top"]))
         self.assertEqual((self.panel.win.winfo_width(), self.panel.win.winfo_height()),
                          (area["width"], area["height"]))
-        self.assertLessEqual(self.panel.win.winfo_reqwidth(), 550)  # Inhalt passt in die Box
-        self.assertEqual(len(self.panel._rows), 1 + 1 + 35 + 1)  # Lukias, Ash, 35 andere, Arthalion
+        self.assertLessEqual(self.panel.strip.winfo_reqheight() + 200, self.panel.stage.winfo_height())
+        items = self.panel.wall.items
+        self.assertEqual(len(items), 1 + 1 + 35 + 1)  # Lukias, Ash, 35 andere, Arthalion
+        self.assertEqual([i.card.extra for i in items].count(True), 1)
+        self.assertEqual(len(self.panel.wall.item("1").images), 3)  # jede Kopie liegt im Stapel
         # Ash ×2 + 35 andere (Text von Ash) sind Handtraps
-        self.assertEqual(self.panel.counts_label.cget("text"),
-                         "40 Karten im Main Deck, 1 im Extra Deck, 3 Starter und 37 Handtraps")
-        self.assertEqual(self.panel.starter_odds.cget("text"), "33,8 %")
-        self.assertEqual(self.panel.handtrap_odds.cget("text"), "100,0 %")
-        self.assertEqual(self.panel.second_odds.winfo_manager(), "")  # nur mit Option "2. Zug"
-        self.root.update()
-        self.assertGreaterEqual(self.panel.handtrap_odds.winfo_x(),  # rechts daneben, ohne Überlappung
-                                self.panel.starter_odds.winfo_x() + self.panel.starter_odds.winfo_width())
+        self.assertEqual((self.panel.starter_kpi.copies, self.panel.starter_kpi.text), (3, "33,8 %"))
+        self.assertEqual((self.panel.handtrap_kpi.copies, self.panel.handtrap_kpi.text), (37, "100,0 %"))
+        self.assertEqual(self.panel._counts_text(), "40 Karten im Main Deck, 1 im Extra Deck")
+
+    def test_overview_shows_the_distribution_on_the_opening_hand(self):
+        self.panel.set_scan(self.scan)
+        values = [self.panel._strip_values[("starter", k)][1].cget("text") for k in range(4)]
+        self.assertEqual(values, ["66 %", "30 %", "4 %", "0 %"])  # 3 Starter in 40 Karten, 5 gezogen
+        self.assertAlmostEqual(self.panel._strip_values[("starter", 0)][0].value, 0.6624, places=3)
+        self.assertEqual(self.panel.both_label.cget("text"), "33,8 %")  # 3 Starter, alles andere Handtraps
 
     def test_panel_stays_clear_of_the_main_bar(self):
         self.root.geometry("560x60+1400+1010")  # Hauptleiste am unteren Rand, über der Kartenliste
@@ -756,35 +761,76 @@ class ExtrasPanelTest(unittest.TestCase):
         self.root.update()
         self.assertLessEqual(self.panel.win.winfo_y() + self.panel.win.winfo_height(), self.root.winfo_rooty() - 6)
 
-    def test_changing_a_rating_does_not_rebuild_the_list(self):
-        self.panel.set_scan(self.scan)
+    def pick(self, key):
+        """Karte anklicken: unten erscheint ihre Einstufung."""
+        self.panel._on_pick(key)
         self.root.update()
+        return self.panel.role_switches
+
+    def test_click_on_a_card_changes_its_rating_without_moving_it(self):
+        self.panel.set_scan(self.scan)
+        self.pump(0.1)
         entry = self.panel.analysis.entry_at("Main", 10)  # eine Karte weiter unten
-        row = self.panel._rows[entry.key]
-        self.panel.list_canvas.yview_moveto(0.3)
-        self.panel._toggle_starter(entry)
-        self.assertIs(self.panel._rows[entry.key], row)  # dieselbe Zeile, kein Neuaufbau
-        self.assertAlmostEqual(self.panel.list_canvas.yview()[0], 0.3, places=1)  # kein Sprung nach oben
-        starter = self.panel._role_labels[entry.key][0]
-        self.assertEqual((starter.cget("text"), starter.cget("fg")), ("Starter ✎", GOOD))
-        self.assertIn(" 4 Starter und ", self.panel.counts_label.cget("text"))  # Lukias ×3 + diese Karte
-        self.panel._reset_starter(entry)
-        self.assertEqual((starter.cget("text"), starter.cget("fg")), ("Starter", DIM))
-        self.assertIn(" 3 Starter und ", self.panel.counts_label.cget("text"))
+        item = self.panel.wall.item(entry.key)
+        place = item.x, item.y
+        switches = self.pick(entry.key)
+        self.assertEqual((switches["starter"].value, switches["handtrap"].value), (False, True))
+        switches["starter"].invoke(True)
+        self.assertTrue(self.db.starter(entry.key).starter)
+        self.assertIs(self.panel.wall.item(entry.key), item)  # dieselbe Karte, kein Neuaufbau
+        self.assertEqual((item.card.role, (item.x, item.y)), ("both", place))
+        self.assertEqual(self.panel.starter_kpi.copies, 4)    # Lukias ×3 + diese Karte
+        self.pump(0.4)                                          # danach gibt es "Automatisch"
+        auto = [w for w in self.widgets(self.panel.strip.inner) if w.cget("text") == "Automatisch"]
+        auto[0].invoke()
+        self.assertEqual((item.card.role, self.panel.starter_kpi.copies), ("handtrap", 3))
+
+    def widgets(self, parent):
+        import rounded_button
+        return [w for child in parent.winfo_children() for w in [child, *self.widgets(child)]
+                if isinstance(w, rounded_button.RoundedButton)]
+
+    def test_second_click_or_overview_button_returns_to_the_overview(self):
+        self.panel.set_scan(self.scan)
+        self.pick("1")
+        self.assertEqual(self.panel.wall.selected, "1")
+        self.pick("1")
+        self.assertIsNone(self.panel.wall.selected)
+        self.assertTrue(self.panel._strip_values)  # Verteilung wieder da
+
+    def test_kpi_click_keeps_only_that_role_bright(self):
+        self.panel.animation.set(False)
+        self.panel._on_option_changed()
+        self.panel.set_scan(self.scan)
+        self.panel._set_focus("starter")
+        dim = {key: self.panel.wall.item(key).dim for key in ("1", "1000")}
+        self.assertEqual(dim, {"1": 0, "1000": 3})
+        self.panel._set_focus("starter")  # noch ein Klick: wieder alles
+        self.assertEqual({i.dim for i in self.panel.wall.items}, {0})
+
+    def test_order_by_role_or_like_in_the_deck_is_remembered(self):
+        saved = []
+        self.panel.save_settings = lambda: saved.append(dict(self.panel.settings))
+        self.panel.set_scan(self.scan)
+        keys = [i.card.key for i in self.panel.wall._order()]
+        self.panel._toggle_starter = None
+        self.panel._rate_starter(self.panel.analysis.entry_at("Main", 39), True)  # letzte Karte wird Starter
+        last = self.panel.analysis.entry_at("Main", 39).key
+        self.panel.sort_btn.invoke()  # "Wie im Deck"
+        self.assertEqual([i.card.key for i in self.panel.wall._order()], [e.key for e in self.panel.analysis.entries()])
+        self.assertFalse(saved[-1]["DECK_SORT_BY_ROLE"])
+        self.panel.sort_btn.invoke()
+        self.assertEqual([i.card.key for i in self.panel.wall._order()][:2], [keys[0], last])
 
     def test_handtrap_can_be_changed_by_click(self):
         self.panel.set_scan(self.scan)
-        self.root.update()
-        handtrap = self.panel._role_labels["1"][1]
-        self.assertEqual((handtrap.cget("text"), handtrap.cget("fg")), ("Handtrap", DIM))
-        handtrap.event_generate("<Button-1>")  # Handtrap aus → an
-        self.root.update()
+        switches = self.pick("1")
+        self.assertFalse(switches["handtrap"].value)
+        switches["handtrap"].invoke(True)
         self.assertTrue(self.db.handtrap("1").handtrap)
-        self.assertEqual((handtrap.cget("text"), handtrap.cget("fg")), ("Handtrap ✎", HAND))
-        self.assertIn(" 40 Handtraps", self.panel.counts_label.cget("text"))
+        self.assertEqual(self.panel.handtrap_kpi.copies, 40)
         self.assertEqual(self.panel._hover_content(self.panel.analysis.entry_at("Main", 0)).badge2[0], "HANDTRAP ✓")
-        handtrap.event_generate("<Button-3>")
-        self.root.update()
+        self.panel._reset_ratings(self.panel.analysis.entry_at("Main", 0))
         self.assertFalse(self.db.handtrap("1").handtrap)
 
     def test_error_in_the_poll_is_logged_once_and_the_poll_goes_on(self):
@@ -812,46 +858,48 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertIs(self.panel.analysis, analysis)
         self.assertEqual(str(self.panel.rescan_btn.cget("state")), "disabled")
 
-    def test_tab_replaces_the_deck_view_and_the_active_tab_goes_back(self):
-        self.panel.history_btn.invoke()
-        self.assertEqual((self.panel.title_label.cget("text"), self.panel.deck_body.winfo_manager()),
-                         ("Verlauf", ""))
-        self.assertEqual(self.panel.history.win.winfo_manager(), "pack")      # im Deck-Fenster, kein eigenes Fenster
-        self.assertEqual(self.panel.rescan_btn.winfo_manager(), "")
-        self.panel.winrate_btn.invoke()                                      # anderer Tab: nur eine Ansicht
-        self.assertIsNone(self.panel.history)
-        self.assertEqual(self.panel.title_label.cget("text"), "Winrate")
-        self.panel.winrate_btn.invoke()                                      # aktiver Tab: zurück zur Deck-Ansicht
-        self.assertEqual((self.panel.title_label.cget("text"), self.panel.deck_body.winfo_manager(),
-                          self.panel.rescan_btn.winfo_manager()), ("Deck", "pack", "pack"))
-        self.assertEqual((self.panel.history_btn.cget("bg"), self.panel.combos_btn.cget("bg")),
-                         (ROLES["nav"][0], ROLES["link"][0]))  # Ruhe-Rolle: Kopf nav, Fuß link
+    def open(self, name):
+        """Wie ein Klick in der Symbolleiste."""
+        self.panel.rail.items[name].invoke()
+
+    def test_rail_shows_one_view_at_a_time(self):
+        panel = self.panel
+        self.open("Verlauf")
+        self.assertEqual((panel.title_label.cget("text"), panel.rail.current), ("Verlauf", "Verlauf"))
+        self.assertEqual(panel.stage.place_slaves(), [panel.history.win])  # im Deck-Fenster, kein eigenes Fenster
+        self.open("Winrate")
+        self.assertIsNone(panel.history)
+        self.assertEqual((panel.title_label.cget("text"), panel.stage.place_slaves()), ("Winrate", [panel.winrate.win]))
+        view = panel.winrate
+        self.open("Winrate")                                          # schon offen: nichts passiert
+        self.assertIs(panel.winrate, view)
+        self.open("Deck")
+        self.pump(0.05)
+        self.assertEqual((panel.title_label.cget("text"), panel.stage.place_slaves(), panel.rail.current),
+                         ("Deck", [panel.deck_body], "Deck"))
+        self.assertTrue(panel.rescan_btn.winfo_exists())
 
     def test_history_shows_at_most_50_decks_and_names_the_rest(self):
         import history_panel
         for i in range(60):
             self.db.add_history(f"#main\n{i + 1}\n", [str(i + 1)], now=i + 1)
-        self.panel.history_btn.invoke()
+        self.open("Verlauf")
         history = self.panel.history
         self.assertEqual((len(history.entries), len(history.rows)), (60, history_panel.SHOWN))
         self.assertEqual(history.count_label.cget("text"), "60 Decks – das letzte oben")
         labels = [w.cget("text") for w in history.inner.winfo_children() if isinstance(w, tk.Label)]
         self.assertEqual(labels, ["+ 10 weitere – Suche nutzen"])
 
-    def test_history_button_left_of_options_opens_deck_without_game(self):
+    def test_history_opens_deck_without_game(self):
         import extras_panel
         imported = []
         self.panel.on_import_code = imported.append
         self.root.update()
-        # links neben "Optionen"
-        self.assertLess(self.panel.history_btn.winfo_x() + self.panel.history_btn.winfo_width(),
-                        self.panel.options_btn.winfo_x() + 1)
         ydk = "#main\n" + "1\n" * 3 + "2\n" * 2 + "#extra\n9\n!side\n"
         self.db.add_history(ydk, ["1", "1", "1", "2", "2", "9"], now=1)
-        self.panel.history_btn.invoke()
+        self.open("Verlauf")
         self.pump(0.1)
-        self.assertEqual(self.panel.history_btn.cget("bg"), ROLES["active"][0])  # offenes Fenster: gold markiert
-        self.assertEqual(self.panel.winrate_btn.cget("bg"), ROLES["nav"][0])
+        self.assertEqual(self.panel.rail.current, "Verlauf")
         history = self.panel.history
         self.assertEqual([e.name for e in history.entries], ["lukias"])
         with mock.patch.object(extras_panel.threading, "Thread", ImmediateThread):
@@ -888,7 +936,7 @@ class ExtrasPanelTest(unittest.TestCase):
         self.panel.on_copy_code = copied.append
         for i, name in enumerate(("Alpha", "Beta")):
             ids.append(self.db.add_history(f"#main\n{i + 1}\n", [str(i + 1)], names=[name], now=i + 1))
-        self.panel.history_btn.invoke()
+        self.open("Verlauf")
         history = self.panel.history
         self.pump(0.1)
         history.action_buttons["Kopieren"].invoke()
@@ -917,7 +965,7 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertIsNone(history.selected)
 
     def test_pending_search_timer_is_cancelled_by_refresh_and_close(self):
-        self.panel.history_btn.invoke()
+        self.open("Verlauf")
         history = self.panel.history
         self.pump(0.1)
 
@@ -933,26 +981,23 @@ class ExtrasPanelTest(unittest.TestCase):
         history.close()  # sonst "invalid command name ... refresh" nach dem Zerstören
         self.assertNotIn(job, pending())
 
-    def test_art_failure_does_not_stop_the_other_rows(self):
+    def test_art_failure_does_not_stop_the_other_cards(self):
         import queue
-        import extras_panel
+        import deck_wall
+        good = os.path.join(self.images, "2.jpg")
+        Image.new("RGB", (268, 391), (0, 0, 255)).save(good)
         out = queue.Queue()
-        real = extras_panel.art_image
-
-        def flaky(path, size, color):
-            if path == "bad":
-                raise MemoryError("zu groß")
-            return real(None, size, color)
-        with mock.patch.object(extras_panel, "art_image", flaky), mock.patch.object(extras_panel, "dlog") as log:
-            extras_panel._prepare_art([("1", "bad", "#fff"), ("2", "ok", "#fff")], 16, out, threading.Event())
-        self.assertEqual(out.get_nowait()[0], "2")
+        with mock.patch.object(deck_wall, "dlog") as log:
+            deck_wall._prepare([("1", "fehlt.jpg", (55, 80)), ("2", good, (55, 80))], out, threading.Event())
+        ident, image = out.get_nowait()
+        self.assertEqual((ident, image.size), (("2", (55, 80)), (55, 80)))
         self.assertIn("Kartenbild 1", log.call_args.args[0])
 
     def test_back_button_returns_to_history_with_selection(self):
         import extras_panel
         for i in range(30):
             self.db.add_history(f"#main\n{i + 1}\n", [str(i + 1)], now=i + 1)
-        self.panel.history_btn.invoke()
+        self.open("Verlauf")
         history = self.panel.history
         self.pump(0.1)
         chosen = history.entries[20].id
@@ -973,27 +1018,31 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertIsNone(self.panel.staples)
         self.assertIn("Erst das Deck scannen", self.panel.status_label.cget("text"))
         self.panel.set_scan(self.scan)
-        self.panel.staples_btn.invoke()
+        self.open("Staples")
         staples = self.panel.staples
         self.assertEqual(staples.deck["lukias"], 3)
         self.assertEqual(staples.archetypes, [])  # Testkarten ohne Archetyp
         self.assertEqual(staples.passcodes["lukias"], "1")  # fürs Kartenbild
-        self.panel.winrate_btn.invoke()
+        self.open("Winrate")
         self.assertTrue(staples.closed)
         self.assertIsNone(self.panel.staples)
 
-    def test_footer_buttons_are_not_cut_off_in_a_narrow_window(self):
+    def test_rail_fits_into_a_small_window(self):
+        self.panel.win.geometry(f"{self.panel.win.winfo_width()}x500")  # kleiner als das Spiel im Fenster (1600×900)
         self.root.update()
-        footer = self.panel.ash_btn.master
-        buttons = [self.panel.rescan_btn, self.panel.ash_btn, self.panel.side_btn, self.panel.combos_btn]
-        edge = footer.winfo_rootx() - self.panel.win.winfo_rootx()
-        narrow = sum(b.winfo_reqwidth() for b in buttons) + 2 * edge + 24  # die Knöpfe passen gerade noch
-        self.panel.win.geometry(f"{narrow}x{self.panel.win.winfo_height()}")
-        self.root.update()
-        for button in buttons:
-            self.assertEqual(button.winfo_width(), button.winfo_reqwidth(), button.cget("text"))  # nicht gekürzt
-            self.assertGreaterEqual(button.winfo_x(), 0)
-            self.assertLessEqual(button.winfo_x() + button.winfo_width(), footer.winfo_width())
+        rail = self.panel.rail
+        last = rail.items["Optionen"]
+        self.assertGreater(last.y, rail.items["Verlauf"].y + int(rail.TILE * rail.s))  # liegt nicht übereinander
+        self.assertLessEqual(last.y + int(rail.TILE * rail.s), 500)
+
+    def test_rail_opens_with_names_and_closes_again(self):
+        rail = self.panel.rail
+        rail._on_enter(None)
+        self.pump(0.6)
+        self.assertEqual(int(rail.cget("width")), rail.open_width)
+        rail._on_leave(None)
+        self.pump(0.4)
+        self.assertEqual(int(rail.cget("width")), rail.closed_width)
 
     def test_combos_need_a_scan_and_replace_staples(self):
         import mdm_combos
@@ -1001,45 +1050,34 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertIsNone(self.panel.combos)
         self.assertIn("Erst das Deck scannen", self.panel.status_label.cget("text"))
         self.panel.set_scan(self.scan)
-        self.panel.staples_btn.invoke()
+        self.open("Staples")
         staples = self.panel.staples
         with mock.patch.object(mdm_combos, "fetch", side_effect=AssertionError("kein Netz im Test")):
-            self.panel.combos_btn.invoke()
+            self.open("Combos")
         self.assertTrue(staples.closed)  # gleicher Platz
         combos = self.panel.combos
         self.assertEqual((combos.main["lukias"], sum(combos.extra.values()), combos.archetypes), (3, 1, []))
         self.assertIn("Keine Archetypen", combos.status_label.cget("text"))
         self.panel.set_visible(False)
         self.assertEqual(float(self.panel.win.wm_attributes("-alpha")), 0.0)
-        self.panel.winrate_btn.invoke()
+        self.open("Winrate")
         self.assertTrue(combos.closed)
         self.assertIsNone(self.panel.combos)
-
-    def test_rating_tip_shows_on_table_head_and_goes_away(self):
-        head = self.panel.table_head.winfo_children()[0]
-        event = mock.Mock(x_root=900, y_root=300)
-        self.panel._show_rating_tip(event)
-        tip = self.panel._rating_tip
-        self.assertTrue(tip.winfo_exists())
-        self.panel._hide_rating_tip()
-        self.assertIsNone(self.panel._rating_tip)
-        self.assertFalse(tip.winfo_exists())
-        self.assertTrue(head.bind("<Enter>"))
 
     def test_side_profiles_only_swap_the_scanned_unchanged_deck(self):
         import extras_panel
         swaps = []
         self.panel.on_side_swap = lambda target, label: swaps.append((target, label))
-        self.panel.side_btn.invoke()
+        self.open("Side")
         self.assertIsNone(self.panel.side)
         self.assertIn("erst das Deck scannen", self.panel.status_label.cget("text"))
         self.panel.set_scan(self.scan)
-        self.panel.side_btn.invoke()
+        self.open("Side")
         side = self.panel.side
         self.assertEqual((side.deck["1"], side.zones["1"], side.unknown), (3, "Main", 0))
         self.panel._deck_name = "Elfnote"
-        self.panel._refresh_nav()
-        self.assertEqual(self.panel.title_label.cget("text"), "Side")  # Deckname steht im Inhalt
+        self.panel._show_title()
+        self.assertEqual(self.panel.title_label.cget("text"), "Side")  # Deckname nur in der Deck-Ansicht
         with mock.patch.object(extras_panel, "current_changes", return_value=None):
             self.panel._side_swap(["1"], "Zweiter")
         self.assertEqual(swaps, [(["1"], "Zweiter")])
@@ -1049,19 +1087,19 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertEqual(len(swaps), 1)
         self.assertIn("Neu scannen", self.panel.status_label.cget("text"))
         # Unsicher erkannte Karte → kein Tausch möglich
-        self.panel.ash_btn.invoke()  # schließt Side (gleicher Platz)
+        self.open("Ash-Prio")  # schließt Side (gleicher Platz)
         self.assertTrue(side.closed)
         unsure = self.scan._replace(cards=[self.scan.cards[0]._replace(
             match=self.scan.cards[0].match._replace(sure=False))] + self.scan.cards[1:])
         self.panel.set_scan(unsure)
-        self.panel.side_btn.invoke()
+        self.open("Side")
         self.assertEqual(self.panel.side.unknown, 1)
 
     def test_ash_prio_without_factory_falls_back_to_card_texts(self):
         import ash_prio
         self.panel.set_scan(self.scan)
         with mock.patch.object(ash_prio, "load", return_value=(None, [], "Keine Starthände.")):
-            self.panel.ash_btn.invoke()  # Button gibt es immer (auch ohne Factory)
+            self.open("Ash-Prio")  # Button gibt es immer (auch ohne Factory)
             for _ in range(60):
                 self.pump(0.05)
                 if self.panel.ash_prio.text_rows:
@@ -1075,22 +1113,22 @@ class ExtrasPanelTest(unittest.TestCase):
         import ash_prio
         self.panel.set_scan(self.scan)
         with mock.patch.object(ash_prio, "load", return_value=(None, [], "nicht durchgerechnet")) as load:
-            self.panel.ash_btn.invoke()
+            self.open("Ash-Prio")
             self.pump(0.3)
         self.assertEqual(load.call_args.args[0]["1"], 3)  # Deck mit Kopien
         self.assertTrue(self.panel.ash_prio.info_label.cget("text").startswith("nicht durchgerechnet"))
-        self.panel.ash_btn.invoke()
+        self.open("Deck")
         self.assertIsNone(self.panel.ash_prio)
 
     def test_matchup_for_the_shown_deck(self):
         self.panel.set_scan(self.scan)
-        self.panel.matchup_btn.invoke()
+        self.open("Matchup")
         matchup = self.panel.matchup
         from tests.test_matchup import wait_for_matchup
         wait_for_matchup(self.root, matchup)
         self.assertEqual(matchup.deck_name, self.db.deck_name(c.match.cid for c in self.scan.cards))
         self.assertIn("Match History", matchup.info_label.cget("text"))  # noch keine Gegner-Decks
-        self.panel.history_btn.invoke()
+        self.open("Verlauf")
         self.assertTrue(matchup.closed)
 
     def test_hover_is_raised_above_other_topmost_windows(self):
@@ -1175,131 +1213,111 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertIn("abwerfen", content.badge2_note)
         self.assertIsNone(self.panel._hover_content(self.panel.analysis.entry_at("Main", 0)).badge2)
 
-    def test_second_turn_column_is_an_option(self):
+    def test_second_turn_chances_are_an_option(self):
         saved = []
         self.panel.save_settings = lambda: saved.append(dict(self.panel.settings))
         self.panel.set_scan(self.scan)
-        header = [w.cget("text") for w in self.panel.table_head.winfo_children()]
-        self.assertEqual(header, ["Karte", "", "Chance im 1. Zug"])
-        self.assertEqual(self.panel.second_odds.winfo_manager(), "")
-        self.panel.options_menu.invoke("Spalte „2. Zug“")
-        header = [w.cget("text") for w in self.panel.table_head.winfo_children()]
-        self.assertEqual(header, ["Karte", "", "Chance im 1. Zug", "2. Zug"])
-        self.assertEqual(len(self.panel._rows["1"].winfo_children()), 4)  # Bild+Name, Anzahl, 1. Zug, 2. Zug
-        self.assertEqual(self.panel.second_odds.winfo_manager(), "pack")
-        self.assertEqual(self.panel.second_odds.cget("text"),
-                         "Als Zweiter (6 Karten): 39,4 % Starter, 100,0 % Handtrap")
+        self.assertEqual(self.panel.wall.item("1").card.chance, "34 %")
+        self.panel.options_view.invoke("Chancen für den 2. Zug")
+        card = self.panel.wall.item("1").card
+        self.assertEqual((card.chance, card.tip), ("34 / 39", "Lukias: 1. Zug 33,8 %, 2. Zug 39,4 %"))
+        self.assertTrue(self.panel._counts_text().endswith(". Als Zweiter 39,4 % Starter, 100,0 % Handtrap"))
         self.assertEqual(saved, [{"DECK_SHOW_SECOND_TURN": True, "DECK_HOVER_ANIMATION": True,
                                   "DECK_HOVER_SCAN_ENABLED": True}])
 
     def test_read_method_can_be_switched_in_options(self):
         saved = []
         self.panel.save_settings = lambda: saved.append(dict(self.panel.settings))
-        self.panel.options_menu.invoke("Speicher lesen")
+        self.panel.options_view.invoke("Speicher lesen")
         self.assertEqual(saved[-1]["READ_METHOD"], "memory")
-        self.panel.options_menu.invoke("Texterkennung")
+        self.panel.options_view.invoke("Texterkennung")
         self.assertEqual(saved[-1]["READ_METHOD"], "ocr")
 
     def test_close_to_tray_option_only_with_tray_and_saved(self):
         saved = []
         self.panel.save_settings = lambda: saved.append(dict(self.panel.settings))
-        self.panel._open_options()
-        self.root.update()
-        self.assertNotIn("✕ versteckt im Tray", self.panel.options_menu.buttons)  # ohne Tray nicht anbieten
-        self.panel.options_menu.close()
+        self.open("Optionen")
+        self.assertNotIn("✕ versteckt im Tray", self.panel.options_view.toggles)  # ohne Tray nicht anbieten
+        self.open("Deck")
         self.panel.has_tray = True
-        self.panel._open_options()
-        self.root.update()
-        self.panel.options_menu.invoke("✕ versteckt im Tray")
+        self.open("Optionen")
+        self.panel.options_view.invoke("✕ versteckt im Tray")
         self.assertTrue(saved[-1]["CLOSE_TO_TRAY"])
-        self.panel.options_menu.close()
+        self.assertTrue(self.panel.options_view.toggles["✕ versteckt im Tray"].on)
 
     def test_autostart_option_mirrors_registry_and_reports_errors(self):
         state = {"on": False}
+        view = self.panel.options_view
         with mock.patch("autostart.is_enabled", lambda: state["on"]), \
                 mock.patch("autostart.set_enabled", lambda on: state.update(on=on)):
-            self.panel._open_options()
-            self.root.update()
-            self.assertFalse(self.panel.autostart.get())
-            self.panel.options_menu.invoke("Mit Windows starten")
-            self.assertTrue(state["on"])
-            self.assertTrue(self.panel.autostart.get())
-            self.panel.options_menu.close()
-            state["on"] = False  # im Tray-Menü ausgeschaltet → Haken beim nächsten Öffnen aus
-            self.panel._open_options()
-            self.assertFalse(self.panel.autostart.get())
-            self.panel.options_menu.close()
+            self.open("Optionen")
+            self.assertFalse(view.toggles["Mit Windows starten"].on)
+            view.invoke("Mit Windows starten")
+            self.assertEqual((state["on"], view.toggles["Mit Windows starten"].on), (True, True))
+            self.open("Deck")
+            state["on"] = False  # im Tray-Menü ausgeschaltet → beim nächsten Öffnen aus
+            self.open("Optionen")
+            self.assertFalse(view.toggles["Mit Windows starten"].on)
         with mock.patch("autostart.is_enabled", return_value=False), \
                 mock.patch("autostart.set_enabled", return_value="gesperrt"):
-            self.panel._open_options()
-            self.panel.options_menu.invoke("Mit Windows starten")
-            self.assertFalse(self.panel.autostart.get())  # Haken spiegelt den echten Zustand
-            self.assertIn("gesperrt", self.panel.status_label.cget("text"))
-            self.panel.options_menu.close()
+            view.invoke("Mit Windows starten")
+            self.assertFalse(view.toggles["Mit Windows starten"].on)  # Schalter spiegelt den echten Zustand
+            self.assertIn("gesperrt", self.panel.note_label.cget("text"))  # Grund steht im Kopf der Ansicht
 
-    def test_calculator_is_collapsed_by_default_and_remembered(self):
+    def test_calculator_replaces_the_overview_and_is_remembered(self):
         saved = []
         self.panel.save_settings = lambda: saved.append(dict(self.panel.settings))
-        self.assertEqual(self.panel.calc_body.winfo_manager(), "")
-        self.assertEqual(self.panel.calc_head.cget("text"), "▶ Rechner")
+        self.panel.set_scan(self.scan)
+        self.assertTrue(self.panel._strip_values)
         self.panel.toggle_calculator()
-        self.assertEqual(self.panel.calc_body.winfo_manager(), "pack")
-        self.assertEqual(self.panel.calc_head.cget("text"), "▼ Rechner")
+        self.assertFalse(self.panel._strip_values)
+        self.assertTrue(self.panel.calc_result.winfo_exists())
         self.assertTrue(saved[-1]["DECK_CALC_OPEN"])
         self.panel.toggle_calculator()
-        self.assertEqual(self.panel.calc_body.winfo_manager(), "")
+        self.assertTrue(self.panel._strip_values)
         self.assertFalse(saved[-1]["DECK_CALC_OPEN"])
 
     def test_hover_scan_can_be_disabled_in_options(self):
         saved = []
         self.panel.save_settings = lambda: saved.append(dict(self.panel.settings))
         self.assertTrue(self.panel.hover_scan_enabled.get())
-        self.panel.options_menu.invoke("Hover-Scan")
+        self.panel.options_view.invoke("Hover-Scan")
         self.assertFalse(self.panel.hover_scan_enabled.get())
         self.assertEqual(saved[-1]["DECK_HOVER_SCAN_ENABLED"], False)
 
-    def test_options_are_rows_with_boxes_and_stay_open_while_switching(self):
+    def test_options_view_switches_rows_and_stays_open(self):
         self.panel.save_settings = lambda: None
-        self.panel._open_options()
+        self.open("Optionen")
         self.root.update()
-        menu = self.panel.options_menu
-        self.assertTrue(menu.is_open)
-        self.assertEqual(set(menu.buttons), {"Speicher lesen", "Texterkennung", "Schnell", "Normal", "Langsam",
-                                             "Hover-Scan",
-                                             "Spalte „2. Zug“", "Animation",
-                                             "Starter online laden", "Automatisch",
-                                             "Von Hand", "Mit Windows starten"})
-        box = lambda label: menu.boxes[label].itemcget("box", "fill")  # noqa: E731
-        self.assertEqual((box("Texterkennung"), box("Speicher lesen")), (AMBER, PANEL))  # genau eine Auswahl gefüllt
-        self.assertEqual(menu.boxes["Speicher lesen"].itemcget("tick", "state"), "hidden")
-        menu.invoke("Speicher lesen")
-        self.assertTrue(menu.is_open)  # Umschalten lässt das Fenster offen
-        self.assertEqual((box("Speicher lesen"), box("Texterkennung")), (AMBER, PANEL))
-        self.assertEqual(menu.boxes["Speicher lesen"].itemcget("tick", "state"), "normal")
-        menu.invoke("Animation")  # war an → aus
-        self.assertEqual(box("Animation"), PANEL)
-        menu.buttons["Animation"].event_generate("<Button-1>")  # Klick auf die ganze Zeile schaltet um
-        self.assertEqual((box("Animation"), self.panel.animation.get()), (AMBER, True))
-        menu.boxes["Hover-Scan"].event_generate("<Button-1>")  # auch auf das Kästchen selbst
+        view = self.panel.options_view
+        self.assertEqual(set(view.toggles), {"Hover-Scan", "Chancen für den 2. Zug", "Animation", "Mit Windows starten"})
+        self.assertEqual(set(view.buttons), {"Starter online laden", "Automatisch", "Von Hand"})
+        self.assertEqual(set(view.choices), {"Speicher lesen", "Texterkennung", "Schnell", "Normal", "Langsam"})
+        self.assertEqual(view.choices["Texterkennung"].value, "ocr")
+        view.choices["Speicher lesen"].invoke("memory")
+        self.assertTrue(view.is_open)
+        self.assertEqual((view.choices["Speicher lesen"].value, self.panel.read_method.get()), ("memory", "memory"))
+        view.invoke("Animation")  # war an → aus
+        self.assertEqual((view.toggles["Animation"].on, motion.enabled()), (False, False))
+        view.toggles["Animation"].master.event_generate("<Button-1>")  # Klick auf die ganze Zeile schaltet um
+        self.assertEqual((view.toggles["Animation"].on, self.panel.animation.get()), (True, True))
+        view.toggles["Hover-Scan"].event_generate("<Button-1>")  # auch auf den Schalter selbst
         self.assertFalse(self.panel.hover_scan_enabled.get())
-        menu.close()
-        self.assertFalse(menu.is_open)
+        self.open("Deck")
+        self.assertFalse(view.is_open)
 
-    def test_calibration_buttons_in_options_call_overlay_and_close_menu(self):
+    def test_calibration_buttons_in_options_call_overlay_and_close_the_view(self):
         auto, manual = mock.Mock(), mock.Mock()
         self.panel.on_auto_calibrate, self.panel.on_calibrate_manual = auto, manual
-        menu = self.panel.options_menu
-        self.panel._open_options()
-        self.root.update()
-        menu.invoke("Automatisch")
+        view = self.panel.options_view
+        self.open("Optionen")
+        view.invoke("Automatisch")
         auto.assert_called_once_with()
-        self.assertFalse(menu.is_open)  # schließt sich vor der Kalibrierung
-        self.panel._open_options()
-        self.root.update()
-        self.assertEqual(menu.buttons["Von Hand"].cget("bg"), ROLES["nav"][0])  # umrandeter Knopf wie die Reiter
-        menu.buttons["Von Hand"].invoke()
+        self.assertFalse(view.is_open)  # schließt sich vor der Kalibrierung
+        self.open("Optionen")
+        view.buttons["Von Hand"].invoke()
         manual.assert_called_once_with()
-        self.assertFalse(menu.is_open)
+        self.assertFalse(view.is_open)
 
     def test_update_button_in_both_modes_after_duel_option_only_with_memory(self):
         import extras_panel
@@ -1308,20 +1326,16 @@ class ExtrasPanelTest(unittest.TestCase):
                                          save_settings=lambda: saved.append(dict(panel.settings)),
                                          on_check_update=lambda: checks.append(True))
         try:
-            panel._open_options()
-            self.root.update()
-            menu = panel.options_menu
-            self.assertIn("Nach Update suchen", menu.buttons)               # Texterkennung: Knopf ja …
-            self.assertNotIn("Nach Duell auf Update prüfen", menu.buttons)  # … Schalter nein
-            menu.invoke("Nach Update suchen")
+            panel.toggle_options()
+            view = panel.options_view
+            self.assertIn("Nach Update suchen", view.buttons)               # Texterkennung: Knopf ja …
+            self.assertNotIn("Nach Duell auf Update prüfen", view.toggles)  # … Schalter nein
+            view.invoke("Nach Update suchen")
             self.assertEqual(checks, [True])
-            panel._open_options()                                         # Knopf schließt das Menü
-            self.root.update()
-            menu.invoke("Speicher lesen")
-            self.assertIn("Nach Update suchen", menu.buttons)
-            menu.invoke("Nach Duell auf Update prüfen")
+            view.invoke("Speicher lesen")
+            self.assertIn("Nach Update suchen", view.buttons)
+            view.invoke("Nach Duell auf Update prüfen")
             self.assertTrue(saved[-1][extras_panel.UPDATE_AFTER_DUEL_KEY])
-            menu.close()
         finally:
             panel.close()
 
@@ -1329,148 +1343,77 @@ class ExtrasPanelTest(unittest.TestCase):
         saved = []
         self.panel.save_settings = lambda: saved.append(dict(self.panel.settings))
         self.panel.settings["SPEED_PROFILE"] = "fast"
-        self.panel._open_options()
-        self.root.update()
-        menu = self.panel.options_menu
-        box = lambda label: menu.boxes[label].itemcget("box", "fill")  # noqa: E731
-        self.assertIn("Langsam", menu.buttons)  # Texterkennung ist Standard: Tempo sichtbar
-        self.assertEqual(box("Schnell"), AMBER)
-        menu.invoke("Langsam")
-        self.assertEqual(saved[-1]["SPEED_PROFILE"], "slow")
-        self.assertEqual(box("Langsam"), AMBER)
-        menu.invoke("Speicher lesen")
-        self.assertTrue(menu.is_open)
-        self.assertNotIn("Langsam", menu.buttons)
+        self.open("Optionen")
+        view = self.panel.options_view
+        self.assertEqual(view.choices["Schnell"].value, "fast")  # Texterkennung ist Standard: Tempo sichtbar
+        view.invoke("Langsam")
+        self.assertEqual((saved[-1]["SPEED_PROFILE"], view.choices["Langsam"].value), ("slow", "slow"))
+        view.invoke("Speicher lesen")
+        self.assertNotIn("Langsam", view.choices)
         self.assertEqual(self.panel.settings["SPEED_PROFILE"], "slow")  # Wert bleibt erhalten
-        menu.invoke("Texterkennung")
-        self.assertIn("Langsam", menu.buttons)
-        menu.close()
+        view.invoke("Texterkennung")
+        self.assertIn("Langsam", view.choices)
+        self.open("Deck")
         self.panel.settings["SPEED_PROFILE"] = "normal"  # Overlay-Knopf ändert denselben Wert
-        self.panel._open_options()
-        self.root.update()
-        self.assertEqual(box("Normal"), AMBER)
-        menu.close()
+        self.open("Optionen")
+        self.assertEqual(view.choices["Normal"].value, "normal")
 
     def test_animation_can_be_switched_off(self):
         self.panel.set_scan(self.scan)
-        self.panel.options_menu.invoke("Animation")  # aus
+        self.panel.options_view.invoke("Animation")  # aus
         self.assertFalse(self.panel.settings["DECK_HOVER_ANIMATION"])
         self.cursor = FRAME.point(*self.scan.zones[0][1][1])
         self.pump(0.3)
         self.assertEqual(self.panel.hover.phase, "done")  # Stats sofort, ohne "Analyse…"
         self.assertEqual(self.panel.hover.content.title, "Lukias")
 
-    def test_numbers_stay_aligned_with_manual_marker(self):
-        # Echter Fall: Zeilen mit "Nein ✎" schoben Anzahl und Prozent nach links
-        self.panel.set_scan(self.scan)
-        self.root.update()
-        self.panel._toggle_starter(self.panel.analysis.entry_at("Main", 0))
-        self.panel._toggle_handtrap(self.panel.analysis.entry_at("Main", 0))
-        self.root.update()
-        rights = {key: [w.winfo_x() + w.winfo_width() for w in row.winfo_children()[1:]]
-                  for key, row in self.panel._rows.items()}
-        self.assertEqual(len({tuple(r) for r in rights.values()}), 1)  # alle Spalten enden überall gleich
-        # Überschriften stehen genau über den Werten (Kopfzeile ohne Scrollleiste)
-        head = [w.winfo_rootx() + w.winfo_width() for w in self.panel.table_head.winfo_children()[1:]]
-        row = [w.winfo_rootx() + w.winfo_width() for w in self.panel._rows["1"].winfo_children()[1:]]
-        self.assertEqual(head, row)
-
     def test_starter_can_be_changed_by_click(self):
         self.panel.set_scan(self.scan)
-        self.root.update()
-        starter = self.panel._role_labels["1"][0]
-        starter.event_generate("<Button-1>")  # Starter an → aus
-        self.root.update()
+        self.pick("1")["starter"].invoke(False)
         self.assertFalse(self.db.starter("1").starter)
-        self.assertEqual((starter.cget("text"), starter.cget("fg")), ("Starter ✎", DIM))
-        self.assertIn(" 0 Starter und ", self.panel.counts_label.cget("text"))
-        starter.event_generate("<Button-3>")
-        self.root.update()
-        self.assertTrue(self.db.starter("1").starter)
+        self.assertEqual((self.panel.wall.item("1").card.role, self.panel.starter_kpi.copies), (None, 0))
 
-    def test_rating_chips_have_a_border_in_the_text_color_that_follows_clicks(self):
+    def test_unknown_rating_is_shown_as_such(self):
         self.panel.set_scan(self.scan)
-        self.root.update()
-        starter, handtrap = self.panel._role_labels["1"]
-        border = lambda w: (w.cget("fg"), w.cget("highlightbackground"), w.cget("highlightcolor"))  # noqa: E731
-        self.assertEqual((int(starter.cget("highlightthickness")), border(starter)), (1, (GOOD,) * 3))  # ja
-        self.assertEqual(border(handtrap), (DIM,) * 3)                                                   # nein
-        starter.event_generate("<Button-1>")
-        self.root.update()
-        self.assertEqual((starter.cget("text"), border(starter)), ("Starter ✎", (DIM,) * 3))
         analysis = self.panel.analysis
+        lukias = analysis.entry_at("Main", 0)
         with mock.patch.object(analysis, "starter", return_value=StarterInfo(None, "", False)):
-            self.panel._rerate(analysis.entry_at("Main", 0))
-        self.assertEqual((starter.cget("text"), border(starter)), ("Starter?", (WARN,) * 3))           # unbekannt
+            self.panel._rerate(lukias)
+            self.assertEqual(self.panel.wall.item("1").card.role, "unknown")
+            self.assertIsNone(self.pick("1")["starter"].value)  # weder Ja noch Nein gewählt
 
-    def test_rating_chip_hover_uses_the_current_row_color(self):
+    def test_card_picture_replaces_the_placeholder(self):
+        Image.new("RGB", (268, 391), (0, 0, 255)).save(os.path.join(self.images, "1.jpg"))
         self.panel.set_scan(self.scan)
-        self.root.update()
-        starter = self.panel._role_labels["1"][0]
-        base = self.panel._row_bg["1"]
-        starter.event_generate("<Enter>")
-        self.assertEqual(starter.cget("bg"), GOLD_HOVER)
-        starter.event_generate("<Leave>")
-        self.assertEqual(starter.cget("bg"), base)
-        self.panel._highlight("1")  # Zeile hervorgehoben: nach dem Verlassen HIGHLIGHT, nicht der alte Zeilenton
-        starter.event_generate("<Enter>")
-        starter.event_generate("<Leave>")
-        self.assertEqual(starter.cget("bg"), HIGHLIGHT)
-        self.panel._highlight(None)
-        self.assertEqual(starter.cget("bg"), base)
-
-    def test_rating_labels_show_text_and_color_for_yes_no_unknown_and_manual(self):
-        self.panel.set_scan(self.scan)
-        lukias = self.panel.analysis.entry_at("Main", 0)  # Starter, keine Handtrap
-        self.assertEqual(self.panel._rating_cells(lukias), [("Starter", GOOD), ("Handtrap", DIM)])
-        analysis = self.panel.analysis
-        with mock.patch.object(analysis, "starter", return_value=StarterInfo(None, "", False)), \
-                mock.patch.object(analysis, "handtrap", return_value=HandtrapInfo(True, "", True)):
-            self.assertEqual(self.panel._rating_cells(lukias), [("Starter?", WARN), ("Handtrap ✎", HAND)])
-        extra = analysis.entry_at("Extra", 0)  # Extra Deck: keine Einstufungszeile
-        self.assertNotIn(extra.key, self.panel._role_labels)
-
-    def test_row_cuts_the_card_art_and_uses_a_placeholder_without_image(self):
-        path = os.path.join(self.images, "1.jpg")
-        card = Image.new("RGB", (268, 391), (0, 0, 255))
-        ImageDraw.Draw(card).rectangle((32, 72, 235, 275), fill=(0, 255, 0))  # Motiv laut ART_CROP
-        card.save(path, quality=100, subsampling=0)
-        art = deck_analysis_art(path, 32, "#ff0000")
-        self.assertEqual((art.size, art.getpixel((0, 0))), ((32, 32), (255, 0, 0)))  # 1 px Rand in der Rahmenfarbe
-        self.assertLess(max(abs(a - b) for a, b in zip(art.getpixel((16, 16)), (0, 255, 0))), 12)  # nur das Motiv
-        self.assertEqual(deck_analysis_art(None, 32, "#ff0000").getpixel((5, 5)), (45, 30, 20))  # PANEL
-        self.panel.set_scan(self.scan)
+        wall = self.panel.wall
+        self.assertEqual(self.shown(wall, "1"), str(wall._photos[("", wall.size, 0)]))      # erst Platzhalter
         self.pump(0.5)
-        label, color = self.panel._art["1"]
-        self.assertEqual(color, frame_color("effect"))
-        self.assertEqual(str(label.cget("image")), str(self.panel._photos[("1", color)]))  # echtes Bild
-        other, other_color = self.panel._art["1000"]
-        self.assertEqual(str(other.cget("image")), str(self.panel._photos[("", other_color)]))  # Platzhalter
-        self.assertEqual(self.panel._photo("1", color).width(), self.panel.art_size)
+        self.assertEqual(self.shown(wall, "1"), str(wall._photos[("1", wall.size, 0)]))     # echtes Bild
+        other = self.panel.analysis.entries("Main")[2].key
+        self.assertEqual(self.shown(wall, other), str(wall._photos[("", wall.size, 0)]))   # Bild fehlt
+
+    def shown(self, wall, key):
+        return wall.canvas.itemcget(wall.item(key).images[-1], "image")
 
     def test_art_is_prepared_in_background_and_close_while_loading_is_clean(self):
-        import extras_panel
+        import deck_wall
         Image.new("RGB", (268, 391), (0, 0, 255)).save(os.path.join(self.images, "1.jpg"))
         threads = []
-        real = extras_panel.ImageTk.PhotoImage
+        real = deck_wall.ImageTk.PhotoImage
 
         def photo(*args, **kwargs):
             threads.append(threading.current_thread())
             return real(*args, **kwargs)
-        with mock.patch.object(extras_panel.ImageTk, "PhotoImage", side_effect=photo):
+        with mock.patch.object(deck_wall.ImageTk, "PhotoImage", side_effect=photo):
             self.panel.set_scan(self.scan)
-            label, color = self.panel._art["1"]
-            self.assertEqual(str(label.cget("image")), str(self.panel._photos[("", color)]))  # erst Platzhalter
             self.pump(0.5)
-        self.assertEqual(str(label.cget("image")), str(self.panel._photos[("1", color)]))
-        self.assertEqual(set(threads), {threading.main_thread()})  # PhotoImage nie im Hintergrund
-        with mock.patch.object(extras_panel.ImageTk, "PhotoImage", side_effect=photo):
-            self.panel._photos.clear()
-            self.panel._start_art()
+            self.assertEqual(set(threads), {threading.main_thread()})  # PhotoImage nie im Hintergrund
+            self.panel.wall._pictures.clear()
+            self.panel.wall._start_pictures()
             self.panel.close()  # Bilder warten noch in der Queue
         self.pump(0.2)
 
-    def test_missing_images_are_downloaded_once_and_only_their_rows_are_swapped(self):
+    def test_missing_images_are_downloaded_once_and_then_shown(self):
         gate = threading.Event()
         written = []
 
@@ -1481,36 +1424,31 @@ class ExtrasPanelTest(unittest.TestCase):
             return 1
         self.download.side_effect = download
         self.panel.set_scan(self.scan)
-        rows = dict(self.panel._rows)
         self.panel.set_scan(self.scan)  # läuft schon ein Download: kein zweiter
         self.pump(0.2)
         self.assertEqual(self.download.call_count, 1)
         self.assertEqual(self.download.call_args.kwargs["folder"], self.images)
         self.assertNotIn("?", "".join(self.download.call_args.args[0]))
         gate.set()
-        self.pump(0.3)
-        key = written[0]
-        label, color = self.panel._art[key]
-        self.assertEqual(str(label.cget("image")), str(self.panel._photos[(key, color)]))  # jetzt das echte Bild
-        self.assertEqual(len(self.panel._rows), len(rows))
+        self.pump(0.4)
+        wall = self.panel.wall
+        self.assertEqual(self.shown(wall, written[0]), str(wall._photos[(written[0], wall.size, 0)]))
 
-    def test_frame_colors_by_prefix(self):
-        self.assertEqual(frame_color("fusion_pendulum"), FRAME_COLORS["fusion"])
-        self.assertEqual(frame_color("effect_pendulum"), FRAME_COLORS["monster"])
-        self.assertEqual((frame_color("spell"), frame_color("trap"), frame_color(None)),
-                         (FRAME_COLORS["spell"], FRAME_COLORS["trap"], FRAME_COLORS["monster"]))
-
-    def test_highlight_paints_the_whole_nested_row(self):
+    def test_card_under_the_mouse_in_the_game_is_lifted_and_scrolled_into_view(self):
         self.panel.set_scan(self.scan)
-
-        def backgrounds(widget):
-            return {widget.cget("bg")} | {bg for child in widget.winfo_children() for bg in backgrounds(child)}
-        row = self.panel._rows["1"]
-        normal = backgrounds(row)
-        self.panel._highlight("1")
-        self.assertEqual(backgrounds(row), {HIGHLIGHT})
+        self.pump(0.1)
+        wall = self.panel.wall
+        key = wall._order()[-1].card.key
+        self.panel._highlight(key)
+        self.pump(0.3)
+        item = wall.item(key)
+        self.assertEqual(item.lift, 1.0)
+        self.assertEqual(len(wall.canvas.find_withtag("spot")), 1)
+        top, bottom = (f * wall.content_height for f in wall.canvas.yview())
+        self.assertTrue(top <= item.y < bottom)
         self.panel._highlight(None)
-        self.assertEqual(backgrounds(row), normal)
+        self.pump(0.3)
+        self.assertEqual((item.lift, wall.canvas.find_withtag("spot")), (0.0, ()))
 
     def test_change_warning(self):
         self.panel.set_scan(self.scan)
@@ -1518,11 +1456,19 @@ class ExtrasPanelTest(unittest.TestCase):
         self.pump(0.1)
         self.assertIn("bitte neu scannen", self.panel.status_label.cget("text"))
 
+    def test_calculator_buttons_stop_at_the_limits(self):
+        var = self.panel.calc_vars["min"]
+        self.panel.toggle_calculator()
+        for _ in range(9):
+            self.panel._step(var, 1, 1, 5)
+        self.assertEqual(var.get(), 5)
+
     def test_calculator(self):
+        self.panel.toggle_calculator()
         for key, value in (("deck", 40), ("copies", 3), ("hand", 5), ("min", 1)):
             self.panel.calc_vars[key].set(value)
         self.panel._update_calculator()
-        self.assertEqual(self.panel.calc_result.cget("text"), "→ 33,8 %")
+        self.assertEqual(self.panel.calc_result.cget("text"), "33,8 %")
 
     def test_starters_can_be_loaded_from_guides(self):
         import extras_panel
@@ -1534,7 +1480,7 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertTrue(self.panel.analysis.starter(lukias).starter)
         found = Verdict("Lukias", False, "Lukias isn't a starter on his own.", "Dracotail Guide")
         with mock.patch.object(extras_panel.starter_guides, "lookup", return_value=[found]) as lookup:
-            self.panel.options_menu.invoke("Starter online laden")
+            self.panel.options_view.invoke("Starter online laden")
             self.panel._guide_thread.join(5)
             self.pump(0.15)
         self.assertEqual(lookup.call_args.args[0], ["Dracotail"])  # Archetyp mit 3 Karten im Deck

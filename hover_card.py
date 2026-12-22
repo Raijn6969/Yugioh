@@ -58,9 +58,9 @@ class HoverCard:
         self.s = scale
         self.width = int(300 * scale)
         self.pad = int(14 * scale)
-        self.font_small = font(SIZE_SMALL, scale, mono=True)
-        self.font_mono = font(SIZE_SMALL, scale, mono=True)
-        self.font_mono_bold = font(SIZE_TEXT, scale, bold=True, mono=True)
+        self.font_small = font(SIZE_SMALL, scale, bold=True)
+        self.font_mono = font(SIZE_SMALL, scale, bold=True)
+        self.font_mono_bold = font(SIZE_TEXT, scale, bold=True)
         self.font_title = font(SIZE_TITLE, scale, bold=True)
 
         self.win = tk.Toplevel(master, bg=BG)

@@ -12,6 +12,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 import threading
 import queue
+import re
 import time
 import os
 import shutil
@@ -47,9 +48,9 @@ from dark_menu import DarkMenu
 from debug_log import append, dlog, dlog_changed, start_run
 from editor_watch import EditorWatcher
 from hang_watch import HangWatch
-from window_style import (BAD, BG, GOOD, INFO, NEUTRAL, PRIMARY, SIZE_SMALL, SIZE_TEXT, TEXT, WARN,
-                          apply_frame, font, no_activate)
+from window_style import BAD, BG, GOOD, INFO, SIZE_TEXT, TEXT, TRACK, WARN, apply_frame, font, no_activate
 from rounded_button import RoundedButton, close_button
+from ui_parts import Meter, add_tip
 from tray import TrayIcon
 from update_flow import UPDATE_RETRY_MS, UpdateFlow
 from utils import DeckCodeError, parse_clipboard
@@ -57,6 +58,7 @@ from window_automation import find_md_window, get_md_window_size, is_md_process
 import bug_report
 import md_layout
 import md_memory
+import motion
 import resume_state
 import season_review
 import single_instance
@@ -70,6 +72,7 @@ MEMORY_CHANGED_TEXT = ("Master Duel wurde vermutlich aktualisiert – der Speich
 MEMORY_WARN_AFTER = 4  # so viele Fehlversuche (mit Master Duel vorne) bis zum Hinweis
 STARTED_TOAST_MS = 5000  # Startmeldung "läuft jetzt" über der Taskleiste
 REMINDER_DELAY_MS = 6000  # erst das Ergebnis zeigen, dann die Erinnerung an die Match History
+MEMORY_ALERT = "Nach Spiel-Update: Speicher nicht lesbar"
 SHORT_REMINDER = "Bitte Match History öffnen (Gegner-Decks)"
 REMINDER_CHECK_MS = 3000  # so oft prüfen, ob die Match History inzwischen geöffnet wurde (solange der Hinweis steht)
 STATUS_DECK_CHARS = 14  # längere MD-Decknamen in der Statuszeile kürzen (Platz neben dem ✕)
@@ -415,56 +418,57 @@ class MasterDuelImporter:
         screen_h = self.root.winfo_screenheight()
 
         scale = max(1.0, screen_h / 1080.0)
+        motion.set_enabled(self.config.get("DECK_HOVER_ANIMATION", True))  # Option "Animation" im Deck-Fenster
 
         self.root.bind("<ButtonPress-1>", self.start_move)
         self.root.bind("<B1-Motion>", self.do_move)
         self.root.bind("<ButtonRelease-1>", self.end_move)
 
         font_main = font(SIZE_TEXT, scale, bold=True)
-        font_sub = font(SIZE_TEXT, scale)
-        font_x = font(SIZE_SMALL, scale, bold=True)
+        self._scale, pad = scale, int(12 * scale)
 
-        self.status_label = tk.Label(self.root, text="Bereit für Import", fg=GOOD, bg=BG,
-                                     font=font_main)
-        self.status_label.pack(pady=(int(3 * scale), int(1 * scale)))
+        # Zeile 1: Punkt in der Farbe des Zustands, Text, ✕. Darunter die Fortschrittslinie, dann die Knöpfe
+        top = tk.Frame(self.root, bg=BG)
+        top.pack(fill=tk.X, padx=(pad, int(4 * scale)), pady=(int(3 * scale), 0))
+        dot = int(8 * scale)
+        self._dot = tk.Canvas(top, width=dot, height=dot, bg=BG, highlightthickness=0, bd=0)
+        self._dot.create_oval(0, 0, dot - 1, dot - 1, fill=GOOD, width=0, tags="dot")
+        self._dot.pack(side=tk.LEFT, padx=(int(2 * scale), int(7 * scale)))
+        close_btn = close_button(top, self._on_close_clicked, scale)
+        close_btn.pack(side=tk.RIGHT)
+        self.status_label = tk.Label(top, text="Bereit für Import", fg=GOOD, bg=BG, font=font_main, anchor="w",
+                                     padx=0, bd=0)
+        self.status_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._status_color, self._pulse_tween = GOOD, None
+        self.meter = Meter(self.root, TEXT, max(2, int(3 * scale)))
+        self.meter.config(bg=BG)  # nur während eines Vorgangs zu sehen
+        self.meter.pack(fill=tk.X, padx=pad)
 
         btn_frame = tk.Frame(self.root, bg=BG)
-        btn_frame.pack(pady=(0, int(7 * scale)))
-
+        btn_frame.pack(padx=int(8 * scale), pady=(int(4 * scale), int(8 * scale)))
         btn_pack = dict(side=tk.LEFT, padx=int(4 * scale))
-        btn_size = dict(padx=int(14 * scale), pady=int(5 * scale), radius=int(7 * scale))
+        btn_size = dict(font=font_main, padx=int(14 * scale), pady=int(5 * scale))
 
-        # Importieren, Exportieren und Deck gleich breit: Mittel aus der bisherigen Summe (der Deck-Knopf nimmt den
-        # Platz des früheren Kalibrieren-Knopfs samt Abstand ein, die Leiste bleibt gleich breit), nie schmaler als
-        # der breiteste Text
-        pad = 2 * btn_size["padx"]
-        imp_w = tkfont.Font(font=font_main).measure("Importieren") + pad
-        exp_w = tkfont.Font(font=font_main).measure("Exportieren") + pad
-        deck_w = tkfont.Font(font=font_main).measure("Deck") + pad
-        calib_w = tkfont.Font(font=font_sub).measure("Kalibrieren ▾") + pad
-        same_w = max(imp_w, exp_w, deck_w, round((imp_w + exp_w + deck_w + calib_w + 2 * btn_pack["padx"]) / 3))
-
+        # Importieren, Exportieren und Deck gleich breit, nie schmaler als der breiteste Text
+        measure = tkfont.Font(font=font_main).measure
+        same_w = max(int(120 * scale), *(measure(text) + 2 * btn_size["padx"] for text in ("Importieren", "Exportieren")))
         # Lesemethode (Speicher oder Texterkennung) steht in den Optionen des Deck-Fensters
         self.start_btn = RoundedButton(btn_frame, text="Importieren", command=self.start_import_thread,
-                                       role="primary", font=font_main, min_width=same_w, **btn_size)
-        self.start_btn.pack(**btn_pack)
-
+                                       role="primary", min_width=same_w, **btn_size)
         self.export_btn = RoundedButton(btn_frame, text="Exportieren", command=self.start_export_thread,
-                                        role="success", font=font_main, min_width=same_w, **btn_size)
-        self.export_btn.pack(**btn_pack)
-
-        self.extras_btn = RoundedButton(btn_frame, text="Deck", command=self.toggle_extras, role="deck",
-                                        font=font_main, min_width=same_w, **btn_size)
-        self.extras_btn.pack(**btn_pack)
+                                        role="neutral", min_width=same_w, **btn_size)
+        self.extras_btn = RoundedButton(btn_frame, text="Deck", command=self.toggle_extras, role="neutral",
+                                        min_width=same_w, **btn_size)
+        for button in (self.start_btn, self.export_btn, self.extras_btn):
+            button.pack(**btn_pack)
 
         # Tempo-Auswahl ganz rechts: Button mit ▾, öffnet ein Auswahlmenü (nach oben, da das
         # Fenster am unteren Bildschirmrand sitzt). Die aktuelle Wahl ist im Menü markiert.
         # Feste Breite für den längsten Eintrag, damit der Button beim Umschalten nicht springt.
         self.speed_var = tk.StringVar(value=SPEED_PROFILES[self._current_speed_index()][0])
-        longest = max(tkfont.Font(font=font_sub).measure(f"Tempo: {label} ▾") for _, label, _, _ in SPEED_PROFILES)
-        self.speed_btn = RoundedButton(btn_frame, bg=NEUTRAL, font=font_sub,
-                                       min_width=longest + 2 * btn_size["padx"], **btn_size)
-        self.speed_menu = DarkMenu(self.root, font=font_sub, row_pady=int(8 * scale))  # große Zeilen gegen Fehlklicks
+        longest = max(measure(f"Tempo: {label} ▾") for _, label, _, _ in SPEED_PROFILES)
+        self.speed_btn = RoundedButton(btn_frame, role="neutral", min_width=longest + 2 * btn_size["padx"], **btn_size)
+        self.speed_menu = DarkMenu(self.root, font=font(SIZE_TEXT, scale), row_pady=int(8 * scale))  # große Zeilen gegen Fehlklicks
         for key, _, _, menu_text in SPEED_PROFILES:
             self.speed_menu.add_radiobutton(label=menu_text, value=key, variable=self.speed_var,
                                             command=self._on_speed_selected)
@@ -474,11 +478,8 @@ class MasterDuelImporter:
         if not self._use_memory():
             self.speed_btn.pack(**btn_pack)
         self._refresh_speed_button()
-        self._btn_frame, self._scale = btn_frame, scale
-
-        # Etwas eingerückt, damit der abgerundete Goldrand im Eck frei bleibt
-        close_button(self.root, self._on_close_clicked, scale, font_x).place(
-            relx=1.0, x=-int(5 * scale), y=int(5 * scale), anchor="ne")
+        self._btn_frame = btn_frame
+        self._build_memory_alert(btn_size, btn_pack)
 
         # Fenstergröße nach Inhalt: mindestens wie bisher, breiter falls die Buttons mehr brauchen
         self.root.update_idletasks()
@@ -505,6 +506,32 @@ class MasterDuelImporter:
         no_activate(self.root)  # Klicks lassen Master Duel aktiv (sonst Taskleiste über dem Spiel)
         self.root.update_idletasks()
         self._check_overlay_position()  # gemerkte Position könnte über dem Deck liegen
+
+    # --- SPEICHER NICHT LESBAR: Auswege direkt in der Leiste ---
+    def _build_memory_alert(self, btn_size: dict, btn_pack: dict):
+        """Ersatz für die Knopfzeile, solange der Speicher-Modus nach einem Spiel-Update nicht geht."""
+        self._alert_row = tk.Frame(self.root, bg=BG)
+        for text, command, role, tip in (
+                ("Texterkennung nutzen", lambda: self._set_read_method("ocr"), "primary",
+                 "Karten vom Bildschirm lesen. Zurück geht es unter Deck, Optionen"),
+                ("Fehlerbericht", self._create_report, "neutral", "Zip-Datei mit Log für den Entwickler, in Downloads"),
+                ("Später", self._hide_memory_alert, "neutral", "Hinweis ausblenden")):
+            button = RoundedButton(self._alert_row, text=text, command=command, role=role, **btn_size)
+            button.pack(**btn_pack)
+            add_tip(button, tip, self._scale)
+
+    def _swap_row(self, hide: tk.Frame, show: tk.Frame):
+        if hide.winfo_manager():
+            show.pack(before=hide, **{k: v for k, v in hide.pack_info().items() if k in ("padx", "pady")})
+            hide.pack_forget()
+
+    def _show_memory_alert(self):
+        self._swap_row(self._btn_frame, self._alert_row)
+
+    def _hide_memory_alert(self):
+        if self._alert_row.winfo_manager():
+            self._swap_row(self._alert_row, self._btn_frame)
+            self.update_status("Bereit für Import", GOOD)
 
     # --- SMART VISIBILITY TRACKER ---
     @staticmethod
@@ -638,7 +665,7 @@ class MasterDuelImporter:
             "Risiko.\n\n"
             "Texterkennung: liest Kartennamen vom Bildschirm – langsamer, ganz ohne Zugriff aufs Spiel.\n\n"
             "Umschalten: Deck → Optionen.",
-            [("Speicher lesen", "memory", PRIMARY), ("Texterkennung", "ocr", NEUTRAL)])
+            [("Speicher lesen", "memory", "primary"), ("Texterkennung", "ocr", "neutral")])
         if choice is None:
             return  # nichts gewählt: Texterkennung, beim nächsten Start wird wieder gefragt
         self._set_read_method(choice)
@@ -647,6 +674,7 @@ class MasterDuelImporter:
         self.config[READ_METHOD_KEY] = choice
         self._save_config_safely()
         self._update_speed_button()
+        self._hide_memory_alert()
         self.update_status(f"Lesemethode: {READ_METHODS[choice]}", GOOD)
 
     def _preload_memory(self):
@@ -654,7 +682,10 @@ class MasterDuelImporter:
         Speicher-Modus schon vorbereiten, sobald Master Duel läuft (Hintergrund-Thread, nur lesend).
         Der Import muss dann nicht erst warten; die Verbindung gilt, solange das Spiel läuft.
         """
-        if md_memory.is_ready() or (self._memory_thread is not None and self._memory_thread.is_alive()):
+        if md_memory.is_ready():
+            self._hide_memory_alert()  # Verbindung steht wieder
+            return
+        if self._memory_thread is not None and self._memory_thread.is_alive():
             return
         pid = md_memory.master_duel_pid()
         if pid != self._memory_pid:  # Master Duel (neu) gestartet: wieder von vorn versuchen
@@ -684,7 +715,8 @@ class MasterDuelImporter:
                 "Duelle werden gerade nicht für die Winrate erfasst.")
         dlog(f"[MEMORY] {text} Letzter Fehler: {md_memory.last_error()}")
         if status:  # nach einem Vorgang bleibt dessen Ergebnis ("Import Erfolgreich!") in der Statuszeile stehen
-            self.update_status("Speicher-Modus nicht verfügbar", WARN)
+            self.update_status(MEMORY_ALERT, WARN)
+            self._show_memory_alert()
         if self.tray:
             self.tray.notify(text, "MD Importer")
         self._repair_check("")
@@ -692,7 +724,8 @@ class MasterDuelImporter:
     def _warn_memory_changed(self, missing):
         """Master Duel läuft, aber Klassen/Felder fehlen: einmal pro Spiel-Prozess melden."""
         dlog(f"[MEMORY] Spiel-Update vermutet, fehlende Namen: {', '.join(missing)}")
-        self.update_status("Speicher-Modus passt nicht zu Master Duel", WARN)
+        self.update_status(MEMORY_ALERT, WARN)
+        self._show_memory_alert()
         if self.tray:
             self.tray.notify(MEMORY_CHANGED_TEXT, "MD Importer")
         self._repair_check(MEMORY_CHANGED_TEXT)
@@ -729,12 +762,12 @@ class MasterDuelImporter:
             return
         text = text or ("Der Speicher-Modus funktioniert gerade nicht, oft nach einem Master-Duel-Update. "
                         "Du kannst zur Texterkennung wechseln.")
-        choices = [("Zur Texterkennung wechseln", "ocr", PRIMARY), ("Später", None, NEUTRAL)]
+        choices = [("Zur Texterkennung wechseln", "ocr", "primary"), ("Später", None, "neutral")]
         release = self.updates.release
         if release is not None:  # neuere Version da: die passt vermutlich schon zum neuen Master Duel
             text += f"\n\nMD-Importer {release.version} ist da (installiert: {APP_VERSION}) und behebt das vermutlich."
-            choices = [("Update installieren", "update", PRIMARY), ("Zur Texterkennung wechseln", "ocr", NEUTRAL),
-                       ("Später", None, NEUTRAL)]
+            choices = [("Update installieren", "update", "primary"), ("Zur Texterkennung wechseln", "ocr", "neutral"),
+                       ("Später", None, "neutral")]
         choice = ask_choice(self.root, "Speicher-Modus nicht verfügbar", text, choices, kind="warning")
         if choice == "update":
             if self.updates.can_self_update(release):
@@ -747,7 +780,8 @@ class MasterDuelImporter:
     # --- FENSTER LOGIK ---
     def start_move(self, event):
         # Nur am Fensterhintergrund ziehen, nicht an Buttons
-        self._drag_offset = (event.x, event.y) if event.widget == self.root else None
+        self._drag_offset = None if isinstance(event.widget, RoundedButton) else (
+            event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
 
     def do_move(self, event):
         if self._drag_offset is not None:
@@ -791,8 +825,8 @@ class MasterDuelImporter:
         return None
 
     def _content_width(self):
-        """Mindestens wie bisher, breiter falls die Buttons mehr brauchen."""
-        return max(int(280 * self._scale), self._btn_frame.winfo_reqwidth() + int(16 * self._scale))
+        """So breit wie die Knöpfe – auch die beim Speicher-Hinweis (die Leiste springt dann nicht)."""
+        return max(self._alert_row.winfo_reqwidth(), self._btn_frame.winfo_reqwidth()) + int(16 * self._scale)
 
     def _update_speed_button(self):
         """Tempo-Button nur bei Texterkennung; das Overlay passt seine Breite an (rechte Kante bleibt)."""
@@ -952,12 +986,50 @@ class MasterDuelImporter:
         updates = getattr(self, "updates", None)  # beim Laden der Konfiguration gibt es ihn noch nicht
         if updates is not None and updates.running and not str(text).startswith("Update"):
             return
-        self._status_base = text
+        self._status_base, self._status_color = str(text).removeprefix("-> "), color
         self.status_label.config(text=self._status_text(), fg=color)
+        self._dot.itemconfigure("dot", fill=color)
+        self._show_progress()
         try:
             self.status_label.update_idletasks()
         except (tk.TclError, AttributeError):
             pass
+
+    def _show_progress(self):
+        """Linie unter dem Text: Anteil der abgearbeiteten Karten (Import) bzw. gelesenen Plätze (Scan, "12/40")."""
+        if not self.is_running:
+            return
+        found = re.search(r"(\d+)/(\d+)", self._status_base)
+        core = getattr(self, "_core", None)
+        share = int(found[1]) / max(1, int(found[2])) if found else core.share if core is not None else 0.0
+        self.meter.config(bg=TRACK)
+        if share != self.meter.value:
+            self.meter.set(share)
+        if self._pulse_tween is None:
+            self._pulse(False)
+
+    def _pulse(self, bright: bool):
+        """Der Punkt atmet, solange etwas läuft (Ende: _set_buttons)."""
+        self._pulse_tween = None
+        if not self.is_running or not motion.enabled():
+            return
+
+        def step(q):
+            if self._status_color.startswith("#"):
+                shade = motion.mix(self._status_color, BG, 0.65 * (1 - q if bright else q))
+                self._dot.itemconfigure("dot", fill=shade)
+
+        self._pulse_tween = motion.tween(self.root, 650, step, lambda: self._pulse(not bright))
+
+    def _end_progress(self):
+        if self._pulse_tween is not None:
+            self._pulse_tween.cancel()
+            self._pulse_tween = None
+        if self._core is not None:
+            self._core.share = 0.0  # der nächste Vorgang kann ein Scan sein
+        self._dot.itemconfigure("dot", fill=self._status_color)
+        self.meter.set(0.0)
+        self.meter.config(bg=BG)
 
     def _in_duel(self):
         """Läuft ein Duell? None, solange keine Speicher-Verbindung besteht (dann ist es unbekannt)."""
@@ -974,6 +1046,8 @@ class MasterDuelImporter:
     def _set_buttons(self, state):
         for button in (self.start_btn, self.export_btn, self.extras_btn, self.speed_btn):
             button.config(state=state)
+        if state == tk.NORMAL:
+            self._end_progress()
 
     # --- AUTOMATISCHE KALIBRIERUNG ---
     def start_auto_calibration(self, then=None):
@@ -1057,8 +1131,8 @@ class MasterDuelImporter:
                     f"({len(resume['done'])} Karten eingefügt, {resume['saved_at']}).\n"
                     "Fortsetzen: dort weitermachen, ohne das Deck zu leeren (seitdem nicht ändern).\n"
                     "Neu starten: Deck leeren, alles neu.",
-                    [("Fortsetzen", True, PRIMARY), ("Neu starten", False, NEUTRAL),
-                     ("Abbrechen", None, NEUTRAL)])
+                    [("Fortsetzen", True, "primary"), ("Neu starten", False, "neutral"),
+                     ("Abbrechen", None, "neutral")])
                 if answer is None:
                     return
                 if not answer:

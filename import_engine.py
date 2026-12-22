@@ -72,6 +72,7 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
         self.resume = resume              # Gespeicherter Stand eines abgebrochenen Imports
         # Deck direkt statt aus der Zwischenablage (Side-Tausch: Ziel-Deck, zusammen mit resume = alles da)
         self.preset_ids = list(card_ids) if card_ids is not None else None
+        self.share = 0.0                  # Anteil der abgearbeiteten Karten 0…1 (Fortschrittslinie der Leiste)
         self._progress: Dict[str, int] = {}   # cid → eingefügte Anzahl (für "Fortsetzen")
         self._card_ids: List[str] = []
         self.deck_names: Dict[str, str] = {}  # Passcode → Name in Spielsprache
@@ -270,6 +271,7 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
         batch_triggered: set = set()
 
         for i, card in enumerate(remaining):
+            self.share = i / len(remaining)
             cid, raw_name, amount = card
             clean_name = sanitize_name(raw_name)
 
@@ -294,7 +296,7 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
                     # Was dabei nicht sichtbar war, wird unten einzeln gesucht.
                     batch_done_cids.update(self._memory_batch(automator, prefix, successfully_added))
                 else:
-                    self.status_callback(f"[BATCH] {prefix[:12]}...", "magenta")
+                    self.status_callback(f"[BATCH] {prefix[:12]}...", INFO)
 
                     # Opportunistic: alle noch offenen Karten außerhalb der Gruppe.
                     # Der Batch kann diese direkt einfügen, falls sie in den Such-Ergebnissen

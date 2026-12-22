@@ -25,7 +25,7 @@ from dark_dialog import ask_choice, show_message
 from debug_log import append, dlog
 from extras_panel import READ_METHOD_KEY, UPDATE_AFTER_DUEL_KEY
 from window_automation import find_md_window
-from window_style import BAD, GOOD, INFO, NEUTRAL, PRIMARY
+from window_style import BAD, GOOD, INFO
 
 UPDATE_NOTIFIED_KEY = "UPDATE_NOTIFIED"  # Einstellung: zuletzt gemeldete neuere Version (Frage nur einmal je Version)
 UPDATE_RETRY_MS = 1000  # läuft ein Import, wird die Update-Frage so lange verschoben
@@ -135,11 +135,11 @@ class UpdateFlow:
         release = self.release
         text = f"MD-Importer {release.version} ist da (installiert: {APP_VERSION}). "
         if self.can_self_update(release):
-            choices = [("Jetzt aktualisieren", "install", PRIMARY), ("Was ist neu?", "page", NEUTRAL),
-                       ("Später", None, NEUTRAL)]
+            choices = [("Jetzt aktualisieren", "install", "primary"), ("Was ist neu?", "page", "neutral"),
+                       ("Später", None, "neutral")]
             text += "Der Importer lädt die neue Version, ersetzt sich selbst und startet neu – deine Daten bleiben."
         else:
-            choices = [("Release-Seite öffnen", "page", PRIMARY), ("Später", None, NEUTRAL)]
+            choices = [("Release-Seite öffnen", "page", "primary"), ("Später", None, "neutral")]
             text += "Neue Version auf der Release-Seite herunterladen."
         choice = ask_choice(self.root, "Update verfügbar", text, choices)
         if choice == "install":

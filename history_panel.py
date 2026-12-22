@@ -22,7 +22,7 @@ from rounded_button import RoundedButton
 from starter_rules import EXTRA_FRAMES
 from utils import parse_deck_code
 from window_style import (SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, font, BG, PANEL, TEXT, MUTED, GOLD, INFO, WARN, ROW_ALT,
-                          HIGHLIGHT, LINE, NEUTRAL, DANGER, allow_typing)
+                          HIGHLIGHT, LINE, NEUTRAL, allow_typing)
 
 PLACEHOLDER = "Suchen: Deck, Archetyp oder Karte …"
 SHOWN = 50  # mehr Zeilen kosten spürbar Zeit; die Suche geht über alle
@@ -113,7 +113,7 @@ class HistoryPanel:
         small = dict(font=self.font_small, padx=int(9 * s), pady=int(3 * s), radius=int(6 * s))
         self.action_buttons = {}
         # Laden links; Importieren, Kopieren, Löschen rechtsbündig (von rechts nach links gepackt)
-        for label, role, action, side in (("Laden", "success", self._open, tk.LEFT),
+        for label, role, action, side in (("Laden", "primary", self._open, tk.LEFT),
                                           ("Löschen", "danger", self._delete, tk.RIGHT),
                                           ("Kopieren", "neutral", self._copy, tk.RIGHT),
                                           ("Importieren", "primary", self._import, tk.RIGHT)):
@@ -267,7 +267,7 @@ class HistoryPanel:
 
     def _delete(self, entry: HistoryEntry) -> None:
         if not ask_choice(self.master, "Deck löschen", f"„{entry.name}“ ({when(entry.imported_at)}) löschen?",
-                          [("Löschen", True, DANGER), ("Abbrechen", None, NEUTRAL)], kind="warning"):
+                          [("Löschen", True, "danger"), ("Abbrechen", None, "neutral")], kind="warning"):
             return
         self.db.delete_history(entry.id)
         self.selected = None

@@ -131,7 +131,7 @@ class CalibrationWizard:
             self.action_btn.config(text="Start", role="primary", state=tk.NORMAL)
         else:
             self.skip_btn.pack_forget()
-            self.action_btn.config(text="Speichern & Beenden", role="success", state=tk.NORMAL,
+            self.action_btn.config(text="Speichern & Beenden", role="primary", state=tk.NORMAL,
                                    command=self.finish)
             self.info_lbl.config(text="Alle Punkte erfolgreich erfasst!", fg=GOOD)
 

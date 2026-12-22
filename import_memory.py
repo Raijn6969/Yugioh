@@ -59,7 +59,7 @@ class MemoryMixin:
         Returns: eingefügte Passcodes.
         """
         dlog(f"\n[BATCH] Sammelsuche '{prefix}' – per Speicher")
-        self.status_callback(f"[BATCH] {prefix[:12]}...", "magenta")
+        self.status_callback(f"[BATCH] {prefix[:12]}...", INFO)
         done = set()
         open_cards = [c for c in self._open_pool if c.cid not in self._progress]
         try:
@@ -81,7 +81,7 @@ class MemoryMixin:
                     continue
                 dlog(f"\n[BATCH] '{sanitize_name(card.name)}' (Konami-ID {self._deck_kids.get(card.cid)}, "
                      f"Erwartet: {card.amount}x)")
-                self.status_callback(f"-> {sanitize_name(card.name)[:15]} [BATCH]", "magenta")
+                self.status_callback(f"-> {sanitize_name(card.name)[:15]} [BATCH]", INFO)
                 plan = self._memory_plan(automator, entries, card)
                 if plan and self._memory_insert_plan(automator, plan, card, successfully_added):
                     done.add(card.cid)

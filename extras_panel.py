@@ -1,26 +1,22 @@
 """
 Deck-Fenster (Button "Deck" im Overlay): öffnet sich über der Kartenliste von Master Duel.
 
-Draw-Chance-Rechner: Das Deck wird einmal gescannt (wie beim Export). Danach zeigt die Liste
-für jede Karte (mit Kartenbild) die Chance, sie auf der Starthand zu haben, und ob sie ein Starter bzw. eine
-Handtrap ist (dazu die Chance auf mind. 1 Starter und mind. 1 Handtrap auf der Starthand). Fährt man
-im Deck mit der Maus über eine Karte, erscheint daneben ein kleines Analyse-Fenster mit den Stats.
-Ändert sich das Deck (Kartenzahl oder Karten), meldet das Menü "bitte neu scannen".
-Optionen → "Starter aus Guides nachladen": holt die Starter-Einstufungen für das Deck aus den Guides von
-Master Duel Meta (falls die Textregeln danebenliegen) und speichert sie offline.
-Optionen → "Karten lesen": Speicher oder Texterkennung – gilt für Import, Deck-Scan und Export. Bei "Speicher lesen"
-steht hier auch das Tempo (nur noch Reserve für langsame PCs); bei Texterkennung sitzt es im Overlay.
-"Verlauf" (links neben Optionen): importierte Decks mit Suche; Klick auf ein Deck zeigt seine Analyse hier an
-(aus dem Deck-Code, ohne das Spiel zu lesen), "Neu scannen" liest wieder das Deck im Spiel.
-"Winrate" (links neben Verlauf): Siege/Niederlagen der eigenen Duelle in Master Duel (winrate_panel); unter den
-Zusammenfassung steht die Winrate des angezeigten Decks (Decks mit denselben Archetypen zählen zusammen).
-"Staples" (links neben Winrate): das angezeigte Deck mit den Top-Listen in Master Duel vergleichen (staple_panel).
-"Matchup" (links neben Staples): die Störkarten deiner Gegner und deine Winrate gegen sie (matchup_panel).
-"Combos" (Fußzeile, links neben Side): die Community-Combos von Master Duel Meta zum Deck (combo_panel).
+Links die Symbolleiste (ui_parts.Rail) mit allen Ansichten, rechts die gewählte Ansicht; es ist immer genau eine offen.
+Deck-Ansicht: Das Deck wird einmal gescannt (wie beim Export) und liegt dann als Kartenwand da (deck_wall) – unter jeder
+Karte ihre Rolle (Starter/Handtrap), Anzahl und Chance auf der Starthand. Oben die Chance auf mind. 1 Starter bzw.
+Handtrap (Klick lässt nur diese Karten hell), unten eine Leiste: Verteilung auf der Starthand, nach Klick auf eine Karte
+ihre Einstufung zum Ändern, oder der Rechner. Fährt man im Deck im Spiel mit der Maus über eine Karte, erscheint daneben
+ein kleines Fenster mit den Stats. Ändert sich das Deck (Kartenzahl oder Karten), heißt es "bitte neu scannen".
+Weitere Ansichten: Combos (combo_panel), Side (side_panel), Ash-Prio (ash_panel), Matchup (matchup_panel), Staples
+(staple_panel), Winrate (winrate_panel), Verlauf (history_panel) und Optionen (options_view).
+Optionen → "Starter online laden": holt die Starter-Einstufungen für das Deck aus den Guides von Master Duel Meta (falls
+die Textregeln danebenliegen) und speichert sie offline. Optionen → "Karten lesen": Speicher oder Texterkennung – gilt
+für Import, Deck-Scan und Export.
+
+Eine Ansicht ist ein Objekt mit `win` (Frame, Elternfenster ist `stage`), `close()` und optional `note` (tk.StringVar,
+Text neben dem Titel) und `header_buttons(parent)` (Knöpfe neben dem ✕).
 """
 
-import os
-import queue
 import threading
 import time
 import tkinter as tk
@@ -30,25 +26,26 @@ from types import SimpleNamespace
 import tkinter.font as tkfont
 from typing import Callable, Dict, List, Optional
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageTk
 
 import autostart
 import card_images
 import md_layout
+import motion
 import win_api
 import starter_guides
 from card_stats import CardInfo, CardStatsDB
-from dark_scrollbar import DarkScrollbar, bind_wheel
-from options_popup import OptionsPopup
 from deck_analysis import DeckAnalysis, DeckEntry, DeckWatcher, current_changes, slot_at, slot_rect
-from debug_log import clear_changed, dlog, dlog_changed
+from debug_log import clear_changed, dlog_changed
 from deck_export import DeckScan
-from draw_odds import HAND_FIRST, HAND_SECOND, p_at_least
+from deck_wall import CardWall, Kpi, WallCard, percent as pct
+from draw_odds import HAND_FIRST, HAND_SECOND, p_at_least, p_exactly
 from hover_card import ANALYSIS_TIME, HoverCard, HoverContent, HoverRow
-from rounded_button import RoundedButton, close_button
-from window_style import (SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, font, BG, PANEL, TEXT, MUTED, GOLD, INFO, GOOD, WARN, BAD,
-                          ROW_ALT, HIGHLIGHT, NEUTRAL, AMBER, DIM, HAND, GOLD_HOVER, allow_typing, apply_frame,
-                          frame_color, no_activate, set_alpha, show_tip)
+from options_view import OptionsView
+from rounded_button import RoundedButton, close_button, icon_button
+from ui_parts import EDGE_PAD, Meter, Rail, Segment, Skeleton, Strip, add_tip
+from window_style import (BAD, BG, GOOD, HAND, INFO, MUTED, RAIL, SIZE_HEAD, SIZE_NUM, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE,
+                          TEXT, WARN, allow_typing, apply_frame, font, no_activate, set_alpha)
 
 SHOW_SECOND_KEY = "DECK_SHOW_SECOND_TURN"  # Einstellung: Spalte "2. Zug" anzeigen
 ANIMATION_KEY = "DECK_HOVER_ANIMATION"     # Einstellung: "Analyse…"-Animation (aus = Stats sofort)
@@ -57,64 +54,23 @@ HOVER_SCAN_KEY = "DECK_HOVER_SCAN_ENABLED" # Einstellung: Hover-Karten-Scan an/a
 READ_METHOD_KEY = "READ_METHOD"
 READ_METHODS = {"memory": "Speicher lesen", "ocr": "Texterkennung"}
 SPEED_KEY = "SPEED_PROFILE"
-CALC_OPEN_KEY = "DECK_CALC_OPEN"  # Einstellung: Rechner-Kasten aufgeklappt (Standard: zu)
+CALC_OPEN_KEY = "DECK_CALC_OPEN"  # Einstellung: unten steht der Rechner statt der Übersicht
+BY_ROLE_KEY = "DECK_SORT_BY_ROLE"  # Einstellung: Kartenwand nach Rolle sortiert (sonst wie im Deck)
 CLOSE_TO_TRAY_KEY = "CLOSE_TO_TRAY"  # Einstellung: ✕ der Hauptleiste versteckt das Overlay im Tray
 UPDATE_AFTER_DUEL_KEY = "UPDATE_AFTER_DUEL"  # Einstellung: auch nach Duellen nach Updates sehen (sonst nur beim Start)
 SPEEDS = {"fast": "Schnell", "normal": "Normal", "slow": "Langsam"}
 WATCH_AFTER_HOVER = 1.5  # So lange nach dem Hover-Fenster keine Deck-Prüfung (liegt evtl. über dem Deck; schont FPS)
 GUIDE_ARCHETYPES = 3   # Guides für die häufigsten Archetypen im Deck
 GUIDE_MIN_COPIES = 3   # … mit mindestens so vielen Karten
-ART_PER_TICK = 8      # Zeilenbilder, die der Takt je Durchlauf zu PhotoImage macht
 POLL_MS = 50          # Wie oft die Maus geprüft wird
 SHOW_DELAY = 0.12     # So lange muss die Maus auf einer Karte liegen, bevor das Info-Fenster kommt/wechselt
 HIDE_DELAY = 0.3      # Lücken zwischen Karten überbrücken: erst nach so langer Zeit ohne Karte ausblenden
+CALM_AFTER_MS = 4000  # Erfolgsmeldungen weichen danach der Kartenzahl
 MIN_WIDTH = 550       # Mindestbreite des Fensters bei 1080p (der Inhalt braucht sie)
 FRAME_REFRESH = 0.5   # Sekunden, bis die Fensterposition von Master Duel neu abgefragt wird
 
-ART_CROP = (0.12, 0.185, 0.88, 0.705)  # Kartenmotiv im Bild von YGOPRODeck (Anteile: links, oben, rechts, unten)
-
 SPELL_KINDS = {"Normal": "Normal", "Quick-Play": "Schnell", "Field": "Feld", "Continuous": "Permanent",
                "Equip": "Ausrüstung", "Ritual": "Ritual", "Counter": "Konter"}
-
-
-def pct(p: float) -> str:
-    return f"{p * 100:.1f} %".replace(".", ",")
-
-
-def _download_images(passcodes: List[str], folder: str, done: threading.Event) -> None:
-    """Hintergrund-Thread ohne Verweis aufs Fenster: Hielte er es, könnte sein Ende das (inzwischen geschlossene)
-    Fenster in diesem Thread aufräumen – Tk stürzt dann ab."""
-    try:
-        card_images.download(passcodes, folder=folder)
-    except Exception:  # offline: die Platzhalter bleiben
-        pass
-    done.set()
-
-
-def _prepare_art(jobs: list, size: int, out: "queue.Queue", stop: threading.Event) -> None:
-    """Hintergrund-Thread (nur PIL, kein Tk, kein Verweis aufs Fenster): skaliert die Zeilenbilder nacheinander."""
-    for key, path, color in jobs:
-        if stop.is_set():
-            return
-        try:
-            out.put((key, color, art_image(path, size, color)))
-        except Exception as e:  # ein kaputtes Bild darf die übrigen nicht aufhalten
-            dlog(f"[DECK-FENSTER] Kartenbild {key} nicht vorbereitet: {e}")
-
-
-def art_image(path: Optional[str], size: int, color: str) -> Image.Image:
-    """Quadratischer Ausschnitt des Kartenmotivs mit 1 px Rand in `color`; ohne lesbares Bild eine PANEL-Fläche."""
-    image = Image.new("RGB", (size, size), PANEL)
-    if path:
-        try:
-            with Image.open(path) as card:
-                width, height = card.size
-                box = tuple(int(part * total) for part, total in zip(ART_CROP, (width, height, width, height)))
-                image = card.convert("RGB").crop(box).resize((size, size), Image.LANCZOS)
-        except (OSError, ValueError):
-            pass  # halb geladene Datei: Platzhalter
-    ImageDraw.Draw(image).rectangle((0, 0, size - 1, size - 1), outline=color)
-    return image
 
 
 def type_line(info: Optional[CardInfo]) -> str:
@@ -168,10 +124,7 @@ class ExtrasPanel:
         self.font = font(SIZE_TEXT, scale)
         self.font_bold = font(SIZE_TEXT, scale, bold=True)
         self.font_small = font(SIZE_SMALL, scale)
-        self.font_title = font(SIZE_TITLE + 3, scale, bold=True, serif=True)
-        self.font_name = font(SIZE_TEXT + 1, scale, serif=True)
-        self.font_num = font(SIZE_TEXT, scale, bold=True, mono=True)
-        self.art_size = int(32 * scale)
+        self.font_strong = font(SIZE_SMALL, scale, bold=True)
 
         self.analysis: Optional[DeckAnalysis] = None
         self.watcher: Optional[DeckWatcher] = None
@@ -195,20 +148,18 @@ class ExtrasPanel:
         self._candidate_since = 0.0
         self._cursor_slot = None
         self._frame_cache = (0.0, None)
-        self._rows: Dict[str, tk.Frame] = {}
-        self._row_bg: Dict[str, str] = {}
-        self._role_labels: Dict[str, tuple] = {}  # Karte → (Starter-Label, Handtrap-Label)
-        self._art: Dict[str, tuple] = {}          # Passcode → (Bild-Label, Rahmenfarbe) der Zeilen
-        self._photos: Dict[tuple, object] = {}    # (Passcode oder "", Rahmenfarbe) → PhotoImage (Tk räumt sonst weg)
-        self._download: Optional[threading.Thread] = None
-        self._images_loaded = threading.Event()   # Download fertig: _poll tauscht die Platzhalter aus
-        self._art_queue: "queue.Queue" = queue.Queue()  # fertige PIL-Bilder (Passcode, Farbe, Bild) vom Hintergrund
-        self._art_stop = threading.Event()        # verwirft die laufende Vorbereitung (neuer Aufbau, Schließen)
         self._highlighted: Optional[str] = None
         self._shown_reason: Optional[str] = None
         self._poll_job = None
         self._nav_job = None
-        self._rating_tip = None  # Tooltip am Tabellenkopf
+        self._calm_job = None
+        self._switching = False                # Wechsel zwischen zwei Ansichten: die Deck-Ansicht blitzt nicht auf
+        self._shown = None                     # Ansicht, die gerade zu sehen ist
+        self._slide = None
+        self._width = int(MIN_WIDTH * scale)   # _place_over_card_list setzt die echte Breite
+        self._picked: Optional[str] = None     # angeklickte Karte (unten in der Leiste)
+        self._focus: Optional[str] = None      # "starter"/"handtrap": nur diese Karten sind hell
+        self._skeleton: Optional[Skeleton] = None  # Platzhalter beim ersten Scan
         self._guide_thread: Optional[threading.Thread] = None
         self._guide_result = None              # (Text, Farbe) vom Guide-Abruf, wird im UI-Thread angezeigt
 
@@ -219,6 +170,7 @@ class ExtrasPanel:
         self.win.wm_attributes("-alpha", 1.0)
         self.show_second = tk.BooleanVar(master=self.win, value=bool(self.settings.get(SHOW_SECOND_KEY, False)))
         self.animation = tk.BooleanVar(master=self.win, value=bool(self.settings.get(ANIMATION_KEY, True)))
+        motion.set_enabled(self.animation.get())
         self.hover_scan_enabled = tk.BooleanVar(master=self.win, value=bool(self.settings.get(HOVER_SCAN_KEY, True)))
         self.read_method = tk.StringVar(master=self.win, value=self.settings.get(READ_METHOD_KEY, "ocr"))
         self.speed = tk.StringVar(master=self.win, value=self.settings.get(SPEED_KEY, "normal"))
@@ -237,49 +189,91 @@ class ExtrasPanel:
     # ── Aufbau ──
     def _build(self) -> None:
         s = self.s
-        header = tk.Frame(self.win, bg=PANEL)
-        header.pack(fill=tk.X)
-        self.title_label = tk.Label(header, text="Deck", fg=TEXT, bg=PANEL, font=self.font_title)
-        self.title_label.pack(side=tk.LEFT, padx=(int(12 * s), int(6 * s)), pady=int(8 * s))
-        # Rechts: ✕, Optionen, dann die Tabs Verlauf, Winrate, Staples, Matchup (Combos/Side/Ash-Prio im Fuß)
-        close_button(header, self.close, s).pack(side=tk.RIGHT, padx=int(8 * s))
-        # Optionen links neben ✕
-        self.options_btn = RoundedButton(header, text="Optionen ▾", command=self._open_options, role="nav",
-                                         font=self.font_small, padx=int(9 * s), pady=int(3 * s), radius=int(6 * s))
-        self.options_btn.pack(side=tk.RIGHT)
-        if self.stats_db is not None:  # Verlauf liegt in der Datenbank
-            self.history_btn = RoundedButton(header, text="Verlauf", command=self.toggle_history, role="nav",
-                                             font=self.font_small, padx=int(9 * s), pady=int(3 * s),
-                                             radius=int(6 * s))
-            self.history_btn.pack(side=tk.RIGHT, padx=(0, int(6 * s)))
-            self.winrate_btn = RoundedButton(header, text="Winrate", command=self.toggle_winrate, role="nav",
-                                             font=self.font_small, padx=int(9 * s), pady=int(3 * s),
-                                             radius=int(6 * s))
-            self.winrate_btn.pack(side=tk.RIGHT, padx=(0, int(6 * s)))
-            self.staples_btn = RoundedButton(header, text="Staples", command=self.toggle_staples, role="nav",
-                                             font=self.font_small, padx=int(9 * s), pady=int(3 * s),
-                                             radius=int(6 * s))
-            self.staples_btn.pack(side=tk.RIGHT, padx=(0, int(6 * s)))
-            self.matchup_btn = RoundedButton(header, text="Matchup", command=self.toggle_matchup, role="nav",
-                                             font=self.font_small, padx=int(9 * s), pady=int(3 * s),
-                                             radius=int(6 * s))
-            self.matchup_btn.pack(side=tk.RIGHT, padx=(0, int(6 * s)))
-        self.options_menu = OptionsPopup(self.win, self.font, self.font_small,
-                                         font(SIZE_TEXT + 2, s, bold=True, serif=True), scale=s)
-        menu = self.options_menu
+        items = [("Deck", "\uE8A9", self._close_side_panels)]
+        if self.stats_db is not None:  # alles andere liest aus der Datenbank
+            items += [("Combos", "\uE71B", self.toggle_combos), ("Side", "\uE8AB", self.toggle_side),
+                      ("Ash-Prio", "\uEA18", self.toggle_ash_prio), None,
+                      ("Matchup", "\uE716", self.toggle_matchup), ("Staples", "\uE734", self.toggle_staples),
+                      ("Winrate", "\uE9D2", self.toggle_winrate), ("Verlauf", "\uE81C", self.toggle_history)]
+        items.append(("Optionen", "\uE713", self.toggle_options))
+        # Klick auf die schon offene Ansicht ändert nichts
+        self.rail = Rail(self.win, [item and (item[0], item[1], lambda n=item[0], f=item[2]: self._go(n, f))
+                                    for item in items], s)
+        self.rail.place(x=0, y=0, relheight=1)
+        left, pad = self.rail.closed_width, int(EDGE_PAD * s)
+        main = tk.Frame(self.win, bg=BG)
+        main.place(x=left + pad, y=0, relwidth=1, width=-left - pad, relheight=1)
+
+        header = tk.Frame(main, bg=BG, height=int(32 * s))
+        header.pack(fill=tk.X, padx=(0, int(9 * s)), pady=(int(12 * s), 0))
+        header.pack_propagate(False)
+        close_btn = close_button(header, self.close, s)
+        close_btn.pack(side=tk.RIGHT)
+        add_tip(close_btn, "Schließen", s)
+        self.header_slot = tk.Frame(header, bg=BG)  # Knöpfe der offenen Ansicht
+        self.header_slot.pack(side=tk.RIGHT, padx=(0, int(6 * s)))
+        self.back_btn = icon_button(header, "\uE72B", self._back_to_history, s)
+        add_tip(self.back_btn, "Zurück zum Verlauf", s)
+        self.title_label = tk.Label(header, text="Deck", fg=TEXT, bg=BG, font=font(SIZE_HEAD, s, bold=True), padx=0, bd=0)
+        self.title_label.pack(side=tk.LEFT)
+        self.deck_note = tk.StringVar(master=self.win)
+        self.note_label = tk.Label(header, textvariable=self.deck_note, fg=MUTED, bg=BG, font=self.font_small)
+        self.note_label.pack(side=tk.LEFT, padx=(int(6 * s), 0), pady=(int(4 * s), 0))
+        self._winrate_text = ""
+        add_tip(self.note_label, lambda: self._winrate_text if self._shown is None else "", s)
+        self.stage = tk.Frame(main, bg=BG)          # hier liegt die offene Ansicht
+        self.stage.pack(fill=tk.BOTH, expand=True, pady=(0, pad))
+
+        self._build_deck()
+        self._build_options()
+        self.rail.select("Deck")
+        self._show_header(None)
+        self.deck_body.place(x=0, y=0, relwidth=1, relheight=1)
+
+    def _build_deck(self) -> None:
+        s, pad = self.s, int(EDGE_PAD * self.s)
+        body = self.deck_body = tk.Frame(self.stage, bg=BG)
+        self.status_label = tk.Label(body, text="", fg=INFO, bg=BG, font=self.font_small, anchor="w",
+                                     justify=tk.LEFT, padx=0, bd=0)
+        self.status_label.pack(fill=tk.X, padx=(0, pad))
+        numbers = tk.Frame(body, bg=BG)
+        numbers.pack(fill=tk.X, padx=(0, pad), pady=(int(4 * s), int(4 * s)))
+        self.starter_kpi = Kpi(numbers, "Starter", GOOD, lambda: self._set_focus("starter"), s)
+        self.handtrap_kpi = Kpi(numbers, "Handtrap", HAND, lambda: self._set_focus("handtrap"), s)
+        self.starter_kpi.pack(side=tk.LEFT, padx=(0, int(4 * s)))
+        self.handtrap_kpi.pack(side=tk.LEFT)
+        add_tip(self.starter_kpi, "Chance auf mindestens einen Starter. Klick zeigt nur die Starter", s)
+        add_tip(self.handtrap_kpi, "Chance auf mindestens eine Handtrap. Klick zeigt nur die Handtraps", s)
+        self.sort_btn = RoundedButton(numbers, command=self._toggle_order, font=self.font_strong, padx=int(9 * s),
+                                      pady=int(5 * s))
+        self.sort_btn.pack(side=tk.RIGHT)
+        self.strip = Strip(body, s)
+        self.strip.pack(side=tk.BOTTOM, fill=tk.X, padx=(0, pad), pady=(int(8 * s), 0))
+        self.wall = CardWall(body, s, self._on_pick, self.image_folder)
+        self.wall.by_role = bool(self.settings.get(BY_ROLE_KEY, True))
+        self.wall.pack(fill=tk.BOTH, expand=True)
+        self._show_order()
+        self.calc_vars = {key: tk.IntVar(master=self.win, value=value) for key, value in (
+            ("deck", 40), ("copies", 3), ("hand", HAND_FIRST), ("min", 1))}
+
+    def _build_options(self) -> None:
+        menu = self.options_view = OptionsView(self.s)
+        self.options = None                    # die Ansicht, solange sie offen ist
         ocr = lambda: self.read_method.get() == "ocr"  # noqa: E731
-        menu.add_section("Lesen & Tempo", "für Import, Scan und Export · Tempo nur bei Texterkennung")
+        menu.add_section("Karten lesen", "für Import, Scan und Export")
         menu.add_choice([(label, key) for key, label in READ_METHODS.items()], self.read_method,
                         command=self._on_read_method_changed)
         menu.add_choice([(label, key) for key, label in SPEEDS.items()], self.speed,
-                        command=self._on_speed_changed, visible=ocr)
+                        command=self._on_speed_changed, visible=ocr, caption="Tempo")
         menu.add_section("Deck-Fenster")
-        menu.add_toggles([("Hover-Scan", self.hover_scan_enabled), ("Animation", self.animation),
-                          ("Spalte „2. Zug“", self.show_second)], command=self._on_option_changed)
+        menu.add_toggles([("Hover-Scan", self.hover_scan_enabled, "zeigt die Karte unter der Maus im Spiel"),
+                          ("Animation", self.animation, "kleine Bewegungen beim Bedienen"),
+                          ("Chancen für den 2. Zug", self.show_second, "zusätzlich zu den 5 Karten der Starthand")],
+                         command=self._on_option_changed)
         menu.add_buttons([("Starter online laden", self.load_guides)])
-        menu.add_section("Programm", "✕ beendet sonst das Programm", visible=lambda: self.has_tray)
-        menu.add_toggles([("✕ versteckt im Tray", self.close_to_tray)], command=self._on_close_to_tray_changed,
-                         visible=lambda: self.has_tray)
+        menu.add_section("Programm")
+        menu.add_toggles([("✕ versteckt im Tray", self.close_to_tray, "sonst beendet ✕ das Programm")],
+                         command=self._on_close_to_tray_changed, visible=lambda: self.has_tray)
         menu.add_toggles([("Mit Windows starten", self.autostart)], command=self._on_autostart_changed)
         if self.on_check_update is not None:   # sonst wird nur beim Programmstart geprüft
             # ein laufendes Duell ist nur im Speicher-Modus erkennbar: mit Texterkennung nur beim Start prüfen
@@ -290,163 +284,189 @@ class ExtrasPanel:
         menu.add_buttons([("Automatisch", lambda: self._calibrate(self.on_auto_calibrate)),
                           ("Von Hand", lambda: self._calibrate(self.on_calibrate_manual))])
 
-        # Fuß zuerst packen: er behält seinen Platz, die Deck-Ansicht bzw. die gewählte Ansicht füllt den Rest
-        footer = tk.Frame(self.win, bg=BG)
-        footer.pack(side=tk.BOTTOM, fill=tk.X, padx=int(12 * s), pady=(0, int(8 * s)))
-        body = tk.Frame(self.win, bg=BG, padx=int(12 * s), pady=int(8 * s))
-        body.pack(fill=tk.BOTH, expand=True)
-        self.deck_body = body
-        self.back_btn = RoundedButton(body, text="← Übersicht", command=self._back_to_history, role="active",
-                                      font=self.font_bold, padx=int(12 * s), pady=int(4 * s), radius=int(7 * s))
-        self.status_label = tk.Label(body, text="", fg=INFO, bg=BG, font=self.font_bold, anchor="w",
-                                     justify=tk.LEFT, wraplength=int(520 * s))
-        self.status_label.pack(fill=tk.X)
+    # ── Leiste unten: Übersicht, Karte oder Rechner ──
+    def _show_strip(self, slide: bool = True) -> None:
+        entry = self._entry(self._picked)
+        self._strip_values = {}                # Beschriftung → (Balken, Zahl) der Übersicht
+        inner = self.strip.content(slide)
+        if entry is not None:
+            self._build_card(inner, entry)
+        elif self.settings.get(CALC_OPEN_KEY, False):
+            self._build_calculator(inner)
+        else:
+            self._build_overview(inner)
 
-        # Zusammenfassung: Chance auf mind. 1 Starter bzw. Handtrap, darunter (optional) der 2. Zug und die Zahlen
-        hand = tk.Frame(body, bg=BG)
-        hand.pack(fill=tk.X, pady=(int(6 * s), 0))
-        self.starter_odds = tk.Label(hand, text="–", fg=GOLD, bg=BG, font=self.font_title)
-        self.handtrap_odds = tk.Label(hand, text="–", fg=GOLD, bg=BG, font=self.font_title)
-        for widget, text in ((None, "Auf der Starthand: "), (self.starter_odds, ""), (None, " Starter, "),
-                             (self.handtrap_odds, ""), (None, " Handtrap")):
-            (widget or tk.Label(hand, text=text, fg=TEXT, bg=BG, font=self.font)).pack(side=tk.LEFT, anchor="s")
-        self.second_odds = tk.Label(body, text="", fg=MUTED, bg=BG, font=self.font_small, anchor="w")
-        self.counts_label = tk.Label(body, text="", fg=MUTED, bg=BG, font=self.font_small, anchor="w")
-        self.counts_label.pack(fill=tk.X, pady=(0, int(6 * s)))
-        # Winrate des angezeigten Decks (aus der Match History; leer, solange es keine Matches dazu gibt)
-        self.winrate_label = tk.Label(body, text="", fg=MUTED, bg=BG, font=self.font_small, anchor="w")
-
-        # Tabelle (Spalten je nach Option, siehe _rebuild_header)
-        self.table_head = tk.Frame(body, bg=BG)
-        self.table_head.pack(fill=tk.X)
-        self._rebuild_header()
-        list_frame = tk.Frame(body, bg=BG)
-        list_frame.pack(fill=tk.BOTH, expand=True)
-        self.list_canvas = tk.Canvas(list_frame, bg=BG, highlightthickness=0, bd=0)
-        bar = DarkScrollbar(list_frame, command=self.list_canvas.yview, bg=BG, scale=self.s)
-        self._bar_width = bar.winfo_reqwidth()
-        self.list_canvas.config(yscrollcommand=bar.set)
-        bar.pack(side=tk.RIGHT, fill=tk.Y)
-        # Kopfzeile so breit wie die Zeilen darunter (ohne Scrollleiste), sonst stehen die Überschriften versetzt
-        self.table_head.pack_configure(padx=(0, self._bar_width))
-        self.list_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.list_inner = tk.Frame(self.list_canvas, bg=BG)
-        self._inner_id = self.list_canvas.create_window(0, 0, window=self.list_inner, anchor="nw")
-        self.list_inner.bind("<Configure>", lambda e: self.list_canvas.config(
-            scrollregion=self.list_canvas.bbox("all")))
-        self.list_canvas.bind("<Configure>", lambda e: self.list_canvas.itemconfigure(self._inner_id, width=e.width))
-        bind_wheel(self.list_canvas)
-
-        self._build_calculator(body)
-
-        self.rescan_slot = tk.Frame(footer, bg=BG)  # bleibt beim Ausblenden des Knopfs an seinem Platz
-        self.rescan_slot.pack(side=tk.RIGHT)
-        self.rescan_btn = RoundedButton(self.rescan_slot, text="Neu scannen", command=self._rescan, role="accent",
-                                        font=self.font_bold, padx=int(12 * s), pady=int(4 * s), radius=int(7 * s))
-        self.rescan_btn.pack(side=tk.RIGHT)
-        if self.stats_db is not None:
-            small = dict(font=self.font_small, padx=int(9 * s), pady=int(4 * s), radius=int(6 * s))
-            # Starthände aus der Factory (bzw. dem mitgelieferten Schnappschuss), sonst Einschätzung aus Kartentexten
-            self.ash_btn = RoundedButton(footer, text="Ash-Prio", command=self.toggle_ash_prio, role="link", **small)
-            self.ash_btn.pack(side=tk.RIGHT, padx=(0, int(6 * s)))
-            self.side_btn = RoundedButton(footer, text="Side", command=self.toggle_side, role="link", **small)
-            self.side_btn.pack(side=tk.RIGHT, padx=(0, int(6 * s)))
-            self.combos_btn = RoundedButton(footer, text="Combos", command=self.toggle_combos, role="link", **small)
-            self.combos_btn.pack(side=tk.RIGHT, padx=(0, int(6 * s)))
-
-    def _build_calculator(self, parent: tk.Frame) -> None:
+    def _build_overview(self, inner: tk.Frame) -> None:
+        """Wie viele Starter/Handtraps liegen auf der Starthand, und wie oft ist beides dabei?"""
         s = self.s
-        box = tk.Frame(parent, bg=PANEL, padx=int(10 * s), pady=int(6 * s))
-        box.pack(fill=tk.X, pady=(int(8 * s), 0))
-        self.calc_head = tk.Label(box, fg=GOLD, bg=PANEL, font=font(SIZE_SMALL, s, bold=True, serif=True),
-                                  anchor="w", cursor="hand2")
-        self.calc_head.pack(fill=tk.X)
-        self.calc_head.bind("<Button-1>", lambda e: self.toggle_calculator())
-        self.calc_body = tk.Frame(box, bg=PANEL)
-        self.calc_vars = {}
-        for col, (key, label, default, low, high) in enumerate((
-                ("deck", "Deck", 40, 1, 90), ("copies", "Kopien", 3, 0, 60),
-                ("hand", "Hand", HAND_FIRST, 1, 15), ("min", "mind.", 1, 1, 5))):
-            var = tk.IntVar(value=default)
-            tk.Label(self.calc_body, text=label, fg=MUTED, bg=PANEL, font=self.font_small).grid(row=0, column=col * 2,
-                                                                                    padx=(0, int(3 * s)))
-            spin = tk.Spinbox(self.calc_body, from_=low, to=high, textvariable=var, width=3, font=self.font_num, bg=BG,
-                              fg=TEXT, buttonbackground=PANEL, insertbackground=TEXT, relief=tk.FLAT,
-                              highlightthickness=1, highlightbackground=NEUTRAL, highlightcolor=INFO,
-                              command=self._update_calculator)
-            spin.grid(row=0, column=col * 2 + 1, padx=(0, int(8 * s)))
-            spin.bind("<KeyRelease>", lambda e: self._update_calculator())
-            allow_typing(spin)
-            self.calc_vars[key] = var
-        self.calc_result = tk.Label(self.calc_body, text="", fg=INFO, bg=PANEL, font=self.font_num)
-        self.calc_result.grid(row=0, column=8, sticky="e")
-        self.calc_body.grid_columnconfigure(8, weight=1)
+        for column, (role, title, color) in enumerate((("starter", "Starter", GOOD), ("handtrap", "Handtraps", HAND))):
+            box = tk.Frame(inner, bg=RAIL)
+            box.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, int(18 * s)))
+            head = tk.Frame(box, bg=RAIL)
+            head.pack(fill=tk.X, pady=(0, int(2 * s)))
+            tk.Label(head, text=title, fg=TEXT, bg=RAIL, font=self.font_bold, padx=0, pady=0).pack(side=tk.LEFT)
+            tk.Label(head, text="je Starthand", fg=MUTED, bg=RAIL, font=self.font_small, pady=0).pack(side=tk.LEFT)
+            for count in range(4):
+                line = tk.Frame(box, bg=RAIL)
+                line.pack(fill=tk.X)
+                tk.Label(line, text=f"{count}+" if count == 3 else str(count), fg=TEXT, bg=RAIL, font=self.font_strong,
+                         width=2, anchor="w", padx=0, pady=0).pack(side=tk.LEFT)
+                value = tk.Label(line, text="–", fg=TEXT, bg=RAIL, font=self.font_strong, width=5, anchor="e", padx=0,
+                                 pady=0)
+                value.pack(side=tk.RIGHT)
+                meter = Meter(line, color, int(8 * s))
+                meter.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(int(3 * s), 0))
+                self._strip_values[(role, count)] = meter, value
+        side = tk.Frame(inner, bg=RAIL)
+        side.pack(side=tk.RIGHT, fill=tk.Y)
+        tk.Label(side, text="Beides", fg=TEXT, bg=RAIL, font=self.font_bold, padx=0, pady=0).pack(anchor="w")
+        self.both_label = tk.Label(side, text="–", fg=TEXT, bg=RAIL, font=font(SIZE_NUM - 3, s, bold=True), padx=0, pady=0)
+        self.both_label.pack(anchor="w")
+        tk.Label(side, text="je mindestens eins", fg=MUTED, bg=RAIL, font=self.font_small, padx=0, pady=0).pack(anchor="w")
+        RoundedButton(side, text="Rechner", command=self.toggle_calculator, font=self.font_strong, padx=int(10 * s),
+                      pady=int(3 * s)).pack(anchor="w", side=tk.BOTTOM)
+        self._update_overview()
+
+    def _update_overview(self) -> None:
+        if not self._strip_values or self.analysis is None:
+            return
+        deck = self.analysis.main_size
+        copies = self._role_copies()
+        for role in ("starter", "handtrap"):
+            shares = [p_exactly(deck, copies[role], HAND_FIRST, k) for k in range(3)]
+            for count, share in enumerate([*shares, max(0.0, 1 - sum(shares))]):
+                meter, label = self._strip_values[(role, count)]
+                meter.set(share)
+                label.config(text=f"{share * 100:.0f} %")
+        none = {role: 1 - p_at_least(deck, count, HAND_FIRST) for role, count in copies.items()}
+        both = 1 - none["starter"] - none["handtrap"] + none["any"] if deck else 0.0
+        self.both_label.config(text=pct(max(0.0, both)))
+
+    def _role_copies(self) -> Dict[str, int]:
+        """Kopien im Main Deck, die Starter, Handtrap bzw. mindestens eins davon sind."""
+        copies = Counter(starter=0, handtrap=0, any=0)
+        for entry in self.analysis.entries("Main"):
+            starter, handtrap = self.analysis.starter(entry).starter, self.analysis.handtrap(entry).handtrap
+            copies["starter"] += entry.copies * bool(starter)
+            copies["handtrap"] += entry.copies * bool(handtrap)
+            copies["any"] += entry.copies * bool(starter or handtrap)
+        return copies
+
+    def _build_card(self, inner: tk.Frame, entry: DeckEntry) -> None:
+        """Angeklickte Karte: Bild, Chancen und die Einstufung zum Ändern."""
+        s = self.s
+        size = int(67 * s), int(98 * s)
+        try:
+            with Image.open(self.wall.picture_path(entry.key)) as image:
+                self._card_photo = ImageTk.PhotoImage(image.convert("RGB").resize(size, Image.LANCZOS), master=self.win)
+            tk.Label(inner, image=self._card_photo, bg=RAIL, bd=0, padx=0, pady=0).pack(side=tk.LEFT, padx=(0, int(13 * s)))
+        except (OSError, ValueError):
+            pass  # Bild (noch) nicht geladen: nur Text
+        stats = self.analysis.stats(entry)
+        side = tk.Frame(inner, bg=RAIL)
+        side.pack(side=tk.RIGHT, fill=tk.Y)
+        small = dict(font=self.font_strong, padx=int(10 * s), pady=int(3 * s))
+        RoundedButton(side, text="Übersicht", command=lambda: self._on_pick(None), **small).pack(anchor="e")
+        if stats.starter.manual or stats.handtrap.manual:
+            auto = RoundedButton(side, text="Automatisch", command=lambda: self._reset_ratings(entry), **small)
+            auto.pack(anchor="e", side=tk.BOTTOM)
+            add_tip(auto, "Eigene Einstufung zurücknehmen", s)
+        box = tk.Frame(inner, bg=RAIL)
+        box.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        title_font = font(SIZE_TITLE, s, bold=True)
+        room = self._width - self.rail.closed_width - int((2 * EDGE_PAD + 24 + 80 + 105) * s)
+        tk.Label(box, text=self._fit(entry.name, tkfont.Font(root=self.win, font=title_font), room), fg=TEXT, bg=RAIL,
+                 font=title_font, padx=0, pady=0).pack(anchor="w")
+        text = f"{entry.copies} {'Kopie' if entry.copies == 1 else 'Kopien'}, {pct(stats.first)} im 1. Zug"
+        if self.show_second.get():
+            text += f", {pct(stats.second)} im 2."
+        tk.Label(box, text=text, fg=MUTED, bg=RAIL, font=self.font_small, padx=0, pady=0).pack(anchor="w")
+        self.role_switches = {}
+        editable = not entry.key.startswith("?") and self.stats_db is not None
+        for role, caption, value, change in (("starter", "Starter", stats.starter.starter, self._rate_starter),
+                                             ("handtrap", "Handtrap", stats.handtrap.handtrap, self._rate_handtrap)):
+            line = tk.Frame(box, bg=RAIL)
+            line.pack(anchor="w", pady=(int(3 * s), 0))
+            tk.Label(line, text=caption, fg=TEXT, bg=RAIL, font=self.font_strong, width=9, anchor="w", padx=0).pack(
+                side=tk.LEFT)
+            if not editable:
+                tk.Label(line, text="nicht erkannt", fg=MUTED, bg=RAIL, font=self.font_small).pack(side=tk.LEFT)
+                continue
+            switch = Segment(line, [(True, "Ja"), (False, "Nein")], value,
+                             lambda on, f=change: f(entry, on), s, padx=13, height=24)
+            switch.pack(side=tk.LEFT)
+            reason = stats.starter if role == "starter" else stats.handtrap
+            add_tip(switch, "von dir festgelegt" if reason.manual else reason.reason, s)
+            self.role_switches[role] = switch
+
+    def _build_calculator(self, inner: tk.Frame) -> None:
+        s = self.s
+        head = tk.Frame(inner, bg=RAIL)
+        head.pack(fill=tk.X, pady=(0, int(8 * s)))
+        tk.Label(head, text="Rechner", fg=TEXT, bg=RAIL, font=font(SIZE_TITLE, s, bold=True), padx=0).pack(side=tk.LEFT)
+        RoundedButton(head, text="Übersicht", command=self.toggle_calculator, font=self.font_strong, padx=int(10 * s),
+                      pady=int(3 * s)).pack(side=tk.RIGHT)
+        row = tk.Frame(inner, bg=RAIL)
+        row.pack(fill=tk.X)
+        for key, caption, low, high in (("deck", "Deck", 1, 90), ("copies", "Kopien", 0, 60), ("hand", "Hand", 1, 15),
+                                        ("min", "Mindestens", 1, 5)):
+            box = tk.Frame(row, bg=RAIL)
+            box.pack(side=tk.LEFT, padx=(0, int(9 * s)))
+            tk.Label(box, text=caption, fg=MUTED, bg=RAIL, font=self.font_small, padx=0, pady=0).pack(anchor="w")
+            line = tk.Frame(box, bg=RAIL)
+            line.pack()
+            var = self.calc_vars[key]
+            for text, step in (("−", -1), ("+", 1)):
+                RoundedButton(line, text=text, font=self.font_bold, padx=int(7 * s), pady=int(3 * s),
+                              min_width=int(24 * s), command=lambda v=var, d=step, a=low, b=high: self._step(v, d, a, b)
+                              ).pack(side=tk.LEFT if step < 0 else tk.RIGHT)
+            field = tk.Entry(line, textvariable=var, width=3, justify=tk.CENTER, font=self.font_bold, bg=RAIL, fg=TEXT,
+                             insertbackground=TEXT, relief=tk.FLAT, highlightthickness=0)
+            field.pack(side=tk.LEFT)
+            field.bind("<KeyRelease>", lambda e: self._update_calculator())
+            allow_typing(field)
+        self.calc_result = tk.Label(row, text="", fg=TEXT, bg=RAIL, font=font(SIZE_NUM - 3, s, bold=True), padx=0)
+        self.calc_result.pack(side=tk.RIGHT, anchor="s")
         self._update_calculator()
-        self._show_calculator()
+
+    def _step(self, var: tk.IntVar, step: int, low: int, high: int) -> None:
+        try:
+            value = var.get()
+        except tk.TclError:  # Feld leer oder keine Zahl
+            value = low
+        var.set(max(low, min(high, value + step)))
+        self._update_calculator()
 
     def toggle_calculator(self) -> None:
         self.settings[CALC_OPEN_KEY] = not self.settings.get(CALC_OPEN_KEY, False)
         self.save_settings()
-        self._show_calculator()
+        self._show_strip()
 
-    def _show_calculator(self) -> None:
-        opened = bool(self.settings.get(CALC_OPEN_KEY, False))
-        self.calc_head.config(text=("▼ Rechner" if opened else "▶ Rechner"))
-        if opened:
-            self.calc_body.pack(fill=tk.X)
-        else:
-            self.calc_body.pack_forget()
+    def _go(self, name: str, command: Callable[[], None]) -> None:
+        if self._open_view()[0] != name:
+            command()
 
-    def _rebuild_header(self) -> None:
-        s = self.s
-        # Feste Spaltenbreiten nach dem längsten möglichen Inhalt: keine Zeile darf eine Spalte verbreitern,
-        # sonst stehen die Zahlen nicht mehr rechtsbündig untereinander. ✎ (selbst festgelegt) in eigener Spalte.
-        percent = max(int(64 * s), self._label_width("100,0 %", self.font))
-        columns = [("", max(int(36 * s), self._label_width("×3", self.font_bold))), ("Chance im 1. Zug", percent)]
-        if self.show_second.get():
-            columns.append(("2. Zug", percent))
-        # Auch die Überschrift muss hineinpassen (sonst ist die Spalte in der Kopfzeile breiter als darunter)
-        columns = [(title, max(width, self._label_width(title, self.font_small))) for title, width in columns]
-        self.columns = [width for _, width in columns]
-        for child in self.table_head.winfo_children():
-            child.destroy()
-        for col in range(len(columns) + 2):
-            self.table_head.grid_columnconfigure(col, minsize=0)
-        self._table_row(self.table_head, BG, ["Karte"] + [title for title, _ in columns],
-                        [MUTED] * (len(columns) + 1), self.font_small)
-        for label in self.table_head.winfo_children():
-            label.bind("<Enter>", self._show_rating_tip)
-            label.bind("<Leave>", self._hide_rating_tip)
-
-    def _show_rating_tip(self, event) -> None:
-        """Hinweis zur Einstufung als Tooltip am Tabellenkopf (statt einer dauernden Textzeile)."""
-        self._hide_rating_tip()
-        self._rating_tip = show_tip(
-            self.win, "Klick auf Starter/Handtrap unter dem Namen ändert die Einstufung · Rechtsklick: automatisch\n"
-                      "Maus über eine Karte im Deck zeigt ihre Werte",
-            event.x_root - int(380 * self.s), event.y_root + int(18 * self.s), self.s)
-
-    def _hide_rating_tip(self, event=None) -> None:
-        tip, self._rating_tip = self._rating_tip, None
-        if tip is not None:
-            tip.destroy()
-
-    def _label_width(self, text: str, font) -> int:
-        """Breite einer Tabellenzelle mit diesem Text (am echten Label gemessen: ✎ kommt aus einer Ersatzschrift)."""
-        label = tk.Label(self.win, text=text, font=font, padx=int(6 * self.s))
-        width = label.winfo_reqwidth()
-        label.destroy()
-        return width
-
-    @staticmethod
-    def _calibrate(callback):
+    def _calibrate(self, callback) -> None:
+        self._close_options()
         if callback is not None:
             callback()
 
-    def _open_options(self) -> None:
+    def toggle_options(self) -> None:
+        if self.options is not None:
+            self._close_options()
+            return
+        self._close_side_panels()
         self.speed.set(self.settings.get(SPEED_KEY, "normal"))  # Overlay-Knopf kann es inzwischen geändert haben
         self.autostart.set(autostart.is_enabled())  # das Tray-Menü kann es inzwischen geändert haben
-        self.options_menu.popup_below(self.options_btn)
+        self.options = self.options_view
+        self.options.open(self.stage)
+        self._refresh_nav()
+
+    def _close_options(self) -> None:
+        if self.options is not None:
+            self.options.close()
+            self.options = None
+            self._refresh_nav()
 
     def _on_option_changed(self) -> None:
         self.settings[HOVER_SCAN_KEY] = bool(self.hover_scan_enabled.get())
@@ -455,7 +475,7 @@ class ExtrasPanel:
         self.save_settings()
         if not self.hover_scan_enabled.get():
             self._set_hover(None)
-        self._rebuild_header()
+        motion.set_enabled(self.animation.get())
         if self.analysis is not None:
             self._render()
 
@@ -477,7 +497,7 @@ class ExtrasPanel:
         """Lesemethode für Import, Deck-Scan und Export (gilt ab dem nächsten Lesen)."""
         self.settings[READ_METHOD_KEY] = self.read_method.get()
         self.save_settings()
-        self.options_menu.rebuild()  # Tempo nur bei Texterkennung
+        self.options_view.rebuild()  # Tempo nur bei Texterkennung
         self.set_status(f"Karten lesen: {READ_METHODS[self.read_method.get()]} – gilt ab dem nächsten Scan/Import",
                         INFO)
 
@@ -544,7 +564,7 @@ class ExtrasPanel:
             return
         from history_panel import HistoryPanel  # importiert die Farben von hier
         self._close_side_panels()  # lägen an derselben Stelle
-        self.history = HistoryPanel(self.win, self.stats_db, on_import=self._import_code, on_copy=self._copy_code,
+        self.history = HistoryPanel(self.stage, self.stats_db, on_import=self._import_code, on_copy=self._copy_code,
                                     on_close=self._on_history_closed, on_open=self._open_history_entry, state=state)
         self._refresh_nav()
 
@@ -554,7 +574,7 @@ class ExtrasPanel:
         self._from_history = True
 
     def _back_to_history(self) -> None:
-        self.back_btn.pack_forget()
+        self._from_history = False
         self.toggle_history(self._history_state)
 
     def _close_history(self) -> None:
@@ -572,7 +592,7 @@ class ExtrasPanel:
             return
         from winrate_panel import WinratePanel  # importiert die Farben von hier
         self._close_side_panels()  # lägen an derselben Stelle
-        self.winrate = WinratePanel(self.win, self.stats_db, self.settings, self.save_settings,
+        self.winrate = WinratePanel(self.stage, self.stats_db, self.settings, self.save_settings,
                                     on_open=self._open_winrate_deck, on_close=self._on_winrate_closed,
                                     tracking=self.read_method.get() == "memory")
         self._refresh_nav()
@@ -586,7 +606,9 @@ class ExtrasPanel:
         self._refresh_nav()
 
     def _close_side_panels(self) -> None:
-        """Verlauf, Winrate, Staples, Combos, Matchup, Side und Ash-Prio liegen an derselben Stelle: höchstens eins."""
+        """Zurück zur Deck-Ansicht: Alle anderen Ansichten liegen an derselben Stelle, höchstens eine ist offen."""
+        self._switching = True
+        self._close_options()
         self._close_history()
         self._close_winrate()
         self._close_staples()
@@ -594,35 +616,77 @@ class ExtrasPanel:
         self._close_matchup()
         self._close_side()
         self._close_ash_prio()
+        self._switching = False
         if not self.closed:
             if self._nav_job is not None:
                 self.win.after_cancel(self._nav_job)  # nur der letzte Aufruf zählt
             self._nav_job = self.win.after(1, self._refresh_nav)  # der Aufrufer öffnet danach das neue Fenster
 
+    def _open_view(self) -> tuple:
+        """(Name, Ansicht) – ohne offene Ansicht ("Deck", None)."""
+        return next(((n, p) for n, p in (
+            ("Verlauf", self.history), ("Winrate", self.winrate), ("Staples", self.staples), ("Matchup", self.matchup),
+            ("Ash-Prio", self.ash_prio), ("Side", self.side), ("Combos", self.combos), ("Optionen", self.options))
+            if p is not None), ("Deck", None))
+
     def _refresh_nav(self) -> None:
-        """Tabs: der Tab der offenen Ansicht ist gold markiert, die Ansicht ersetzt die Deck-Ansicht (Titel, Fuß)."""
-        if self.closed:
+        """Marke in der Symbolleiste, Kopfzeile und Ansicht nach dem, was offen ist."""
+        if self.closed or self._switching:
             return
-        shown = None
-        for button, panel, title, rest in (("history_btn", self.history, "Verlauf", "nav"),
-                                           ("winrate_btn", self.winrate, "Winrate", "nav"),
-                                           ("staples_btn", self.staples, "Staples", "nav"),
-                                           ("matchup_btn", self.matchup, "Matchup", "nav"),
-                                           ("ash_btn", self.ash_prio, "Ash-Prio", "link"),
-                                           ("side_btn", self.side, "Side", "link"),
-                                           ("combos_btn", self.combos, "Combos", "link")):
-            if hasattr(self, button):
-                getattr(self, button).config(role=rest if panel is None else "active")
-            if panel is not None:
-                shown = (panel, title)
-        self.title_label.config(text=shown[1] if shown else "Deck")
-        self.deck_body.pack_forget()
-        if shown is None:
-            self.deck_body.pack(fill=tk.BOTH, expand=True)
+        name, panel = self._open_view()
+        self.rail.select(name)
+        if panel is self._shown:
+            return
+        self._shown = panel
+        self._show_header(name)
+        view = self.deck_body if panel is None else panel.win
+        for other in self.stage.place_slaves():
+            if other is not view:
+                other.place_forget()
+        if self._slide is not None:
+            self._slide.cancel()
+        offset = int(12 * self.s)
+        view.place(x=0, y=offset if motion.enabled() else 0, relwidth=1, relheight=1)
+        self._slide = motion.tween(view, motion.STANDARD, lambda q: view.place(
+            x=0, y=round(offset * (1 - q)), relwidth=1, relheight=1))
+
+    def _show_header(self, name: Optional[str]) -> None:
+        """Titel, Text daneben und Knöpfe der offenen Ansicht."""
+        for child in self.header_slot.winfo_children():
+            child.destroy()
+        panel, s = self._shown, self.s
+        self.back_btn.pack_forget()
+        if panel is None:
+            self.rescan_btn = RoundedButton(self.header_slot, text="Neu scannen", command=self._rescan,
+                                            font=self.font_bold, padx=int(12 * s), pady=int(4 * s))
+            self.rescan_btn.config(state=tk.DISABLED if self.scanning else tk.NORMAL)
             self.rescan_btn.pack()
-        else:
-            shown[0].win.pack(fill=tk.BOTH, expand=True)
-            self.rescan_btn.pack_forget()
+            if self._from_history:
+                self.back_btn.pack(side=tk.LEFT, padx=(0, int(8 * s)), before=self.title_label)
+            self._show_note()
+            self._show_title()
+            return
+        if hasattr(panel, "header_buttons"):
+            panel.header_buttons(self.header_slot)
+        else:  # ein leerer Rahmen behielte sonst die Breite der vorigen Knöpfe
+            self.header_slot.config(width=1)
+        self.title_label.config(text=name)
+        self._show_note()
+
+    def _show_note(self) -> None:
+        """Text neben dem Titel: Winrate des Decks bzw. der Hinweis der offenen Ansicht."""
+        note = self.deck_note if self._shown is None else getattr(self._shown, "note", None) or ""
+        self.note_label.config(textvariable=note, text="", fg=MUTED)
+
+    def _show_title(self) -> None:
+        """Deckname als Titel der Deck-Ansicht, gekürzt auf den Platz neben Winrate und Knöpfen."""
+        if self._shown is not None:
+            return
+        title_font = tkfont.Font(root=self.win, font=self.title_label.cget("font"))
+        note = tkfont.Font(root=self.win, font=self.font_small).measure(self.deck_note.get())
+        room = (self._width - self.rail.closed_width - int((EDGE_PAD + 30 + 60) * self.s) - note
+                - self.rescan_btn.winfo_reqwidth() - (int(42 * self.s) if self._from_history else 0))
+        self.title_label.config(text=self._fit(self._deck_name or "Deck", title_font, room))
 
     # ── Side-Profile (Karten für ein Match tauschen) ──
     def toggle_side(self) -> None:
@@ -639,7 +703,7 @@ class ExtrasPanel:
         self._close_side_panels()
         self._show_deck_winrate()  # bestimmt den Namen des angezeigten Decks
         deck, zones, names, unknown = self._deck_cards()
-        self.side = SidePanel(self.win, self.stats_db, self._deck_name or "Deck", deck, zones, names,
+        self.side = SidePanel(self.stage, self.stats_db, self._deck_name or "Deck", deck, zones, names,
                               on_swap=self._side_swap, on_close=self._on_side_closed,
                               unknown=unknown, memory=self.read_method.get() == "memory")
         self._refresh_nav()
@@ -698,7 +762,7 @@ class ExtrasPanel:
         self._close_side_panels()
         self._show_deck_winrate()
         deck, _, names, _ = self._deck_cards()
-        self.ash_prio = AshPrioPanel(self.win, self._deck_name or "Deck", deck, on_close=self._on_ash_prio_closed,
+        self.ash_prio = AshPrioPanel(self.stage, self._deck_name or "Deck", deck, on_close=self._on_ash_prio_closed,
                                      names=names, db=self.stats_db)
         self._refresh_nav()
 
@@ -718,7 +782,7 @@ class ExtrasPanel:
         from matchup_panel import MatchupPanel  # importiert die Farben von hier
         self._close_side_panels()
         self._show_deck_winrate()  # bestimmt den Namen des angezeigten Decks
-        self.matchup = MatchupPanel(self.win, self.stats_db, self.settings, self.save_settings,
+        self.matchup = MatchupPanel(self.stage, self.stats_db, self.settings, self.save_settings,
                                     on_close=self._on_matchup_closed, deck_name=self._deck_name)
         self._refresh_nav()
 
@@ -742,7 +806,7 @@ class ExtrasPanel:
         from staple_panel import StaplePanel  # importiert die Farben von hier
         self._close_side_panels()
         deck, archetypes, passcodes = self._deck_for_staples()
-        self.staples = StaplePanel(self.win, self.stats_db, deck, archetypes, on_close=self._on_staples_closed,
+        self.staples = StaplePanel(self.stage, self.stats_db, deck, archetypes, on_close=self._on_staples_closed,
                                    passcodes=passcodes)
         self._refresh_nav()
 
@@ -766,7 +830,7 @@ class ExtrasPanel:
         from combo_panel import ComboPanel  # importiert die Farben von hier
         self._close_side_panels()
         main, extra, archetypes = self._deck_by_zone()
-        self.combos = ComboPanel(self.win, self.stats_db, main, extra, archetypes, on_close=self._on_combos_closed)
+        self.combos = ComboPanel(self.stage, self.stats_db, main, extra, archetypes, on_close=self._on_combos_closed)
         self._refresh_nav()
 
     def _close_combos(self) -> None:
@@ -840,18 +904,16 @@ class ExtrasPanel:
                        for _ in range(e.copies) if not e.key.startswith("?")]
                 self._deck_name = self.stats_db.deck_name(ids)
             stats = self.stats_db.win_stats(self._deck_name, RANKED)
-            text = f"Winrate Ranked ({self._deck_name}): {summary(stats)}" if stats.matches else ""
+            text = f"Winrate {stats.wins / stats.matches * 100:.0f} %" if stats.matches else ""
+            details = f"Ranked: {summary(stats)}" if stats.matches else ""
         except Exception:  # Datenbank gesperrt o.Ä. – Winrate ist nur Zusatz
-            text = ""
-        self._set_deck_winrate(text)
+            text = details = ""
+        self._set_deck_winrate(text, details)
 
-    def _set_deck_winrate(self, text: str) -> None:
-        """Die Zeile belegt nur dann Platz, wenn sie etwas zeigt."""
-        self.winrate_label.config(text=text)
-        if text:
-            self.winrate_label.pack(fill=tk.X, pady=(0, int(4 * self.s)), before=self.table_head)
-        else:
-            self.winrate_label.pack_forget()
+    def _set_deck_winrate(self, text: str, details: str = "") -> None:
+        self.deck_note.set(text)
+        self._winrate_text = details
+        self._show_title()
 
     def _import_code(self, code: str) -> None:
         if self.on_import_code is not None:
@@ -867,6 +929,7 @@ class ExtrasPanel:
         if self.scanning:
             return
         self._from_history = False
+        self.back_btn.pack_forget()
         self.set_status(f"Lade „{entry.name}“ aus dem Verlauf …", INFO)
         threading.Thread(target=self._history_worker, args=(entry,), daemon=True).start()
 
@@ -896,18 +959,6 @@ class ExtrasPanel:
         self.set_status(f"Aus dem Verlauf: {entry.name}{note} – „Neu scannen“ liest wieder das Deck im Spiel",
                         WARN if missing else INFO)
 
-    def _table_row(self, parent: tk.Frame, bg: str, texts: List[str], colors: List[str], font) -> List[tk.Label]:
-        parent.grid_columnconfigure(0, weight=1)
-        labels = []
-        for col, (text, color) in enumerate(zip(texts, colors)):
-            label = tk.Label(parent, text=text, fg=color, bg=bg, font=font, anchor="w" if col == 0 else "e",
-                             padx=int(6 * self.s), pady=int(2 * self.s))
-            label.grid(row=0, column=col, sticky="ew")
-            if col:
-                parent.grid_columnconfigure(col, minsize=self.columns[col - 1])
-            labels.append(label)
-        return labels
-
     def _place_over_card_list(self) -> None:
         """Genau über die Kartenliste rechts im Deck-Editor; ohne Spiel rechts am Bildschirm."""
         s = self.s
@@ -933,47 +984,75 @@ class ExtrasPanel:
         self.win.geometry(f"{w}x{h}+{x}+{y}")
         self._width = w
         self.master.lift()  # die Hauptleiste liegt bei Überlappung immer oben
-        self.status_label.config(wraplength=w - int(30 * s))
-        self.counts_label.config(wraplength=w - int(30 * s), justify=tk.LEFT)
+        self.status_label.config(wraplength=w - self.rail.closed_width - int(2 * EDGE_PAD * s))
+        self._show_title()
 
     # ── Zustand von außen ──
     def set_status(self, text: str, color: str = INFO) -> None:
-        if not self.closed:
-            self.status_label.config(text=text, fg=color)
+        """Zeile unter dem Titel; eine Erfolgsmeldung weicht nach kurzer Zeit wieder der Kartenzahl."""
+        if self.closed:
+            return
+        if self._calm_job is not None:
+            self.win.after_cancel(self._calm_job)
+            self._calm_job = None
+        self.status_label.config(text=text, fg=color)
+        if self._shown is not None:  # die Deck-Ansicht ist gerade verdeckt: kurz neben dem Titel zeigen
+            self.note_label.config(textvariable="", text=text, fg=color)
+        if color == GOOD or self._shown is not None:
+            self._calm_job = self.win.after(CALM_AFTER_MS, self._show_counts)
+
+    def _show_counts(self) -> None:
+        self._calm_job = None
+        self._show_note()
+        if self.status_label.cget("fg") not in (GOOD, MUTED):
+            return
+        if self.analysis is not None and not self.scanning:
+            self.status_label.config(text=self._counts_text(), fg=MUTED)
 
     def set_scanning(self) -> None:
         self.scanning = True
         self._stop_watcher()
         self._set_hover(None)
-        self.rescan_btn.config(state=tk.DISABLED)
+        self._enable_rescan(False)
         self.set_status("Deck wird gescannt …", INFO)
+        if self.analysis is None and self._skeleton is None:
+            self._skeleton = Skeleton(self.wall.canvas, "grid", self.s)
+            self._skeleton.place(x=0, y=0, relwidth=1, relheight=1)
+
+    def _enable_rescan(self, on: bool) -> None:
+        if self._shown is None:  # sonst gibt es den Knopf gerade nicht; _show_header setzt ihn beim Zurückkehren
+            self.rescan_btn.config(state=tk.NORMAL if on else tk.DISABLED)
+
+    def _drop_skeleton(self) -> None:
+        if self._skeleton is not None:
+            self._skeleton.stop()
+            self._skeleton = None
 
     def show_error(self, message: str) -> None:
         self.scanning = False
-        self.rescan_btn.config(state=tk.NORMAL)
+        self._drop_skeleton()
+        self._enable_rescan(True)
         self.set_status(f"Scan nicht möglich: {message}", BAD)
 
     def set_scan(self, scan: DeckScan, missing_stats: int = 0, live: bool = True) -> None:
         """live=False: Deck aus dem Verlauf – kein Mouseover über dem Spiel und keine Prüfung auf Änderungen."""
         self.scanning = False
         self.offline = not live
-        if self.offline and self._from_history:
-            self.back_btn.pack(side=tk.TOP, anchor="w", before=self.status_label, pady=(0, int(4 * self.s)))
-        else:
-            self._from_history = False
-            self.back_btn.pack_forget()
+        self._from_history = self.offline and self._from_history
+        self._drop_skeleton()
         self._set_hover(None)
-        self.rescan_btn.config(state=tk.NORMAL)
         self.analysis = DeckAnalysis(scan, self.stats_db)
         self._deck_name = None
         self._shown_reason = None
+        if self._shown is None:
+            self._show_header(None)
         note = f" · {missing_stats} Karte(n) ohne Stats (offline?)" if missing_stats else ""
         unsure = sum(1 for c in scan.cards if not (c.match.cid and c.match.sure))
         if unsure:
             note += f" · {unsure} Karte(n) unsicher erkannt"
         self.set_status(f"Deck gescannt{note}", GOOD if not note else WARN)
         self.calc_vars["deck"].set(self.analysis.main_size or 40)
-        self._render()
+        self._render(deal=True)
         if live:
             self._start_watcher(scan)
         else:
@@ -1015,11 +1094,11 @@ class ExtrasPanel:
         if self.closed:
             return
         self.closed = True
-        self._art_stop.set()
-        self._hide_rating_tip()
+        self.wall.close()
+        self._drop_skeleton()
         self._stop_watcher()
         self._close_side_panels()
-        for job in (self._poll_job, self._nav_job):
+        for job in (self._poll_job, self._nav_job, self._calm_job):
             if job is not None:
                 try:
                     self.win.after_cancel(job)
@@ -1029,171 +1108,105 @@ class ExtrasPanel:
         self.win.destroy()
         self.on_close()
 
-    # ── Liste ──
-    def _render(self) -> None:
-        for child in self.list_inner.winfo_children():
-            child.destroy()
-        self._rows.clear()
-        self._row_bg.clear()
-        self._role_labels.clear()
-        self._art.clear()
-        self._highlighted = None
-        analysis = self.analysis
+    # ── Kartenwand ──
+    def _render(self, deal: bool = False) -> None:
+        self._highlighted = self._picked = self._focus = None
+        self.starter_kpi.set_on(False)
+        self.handtrap_kpi.set_on(False)
+        entries = self.analysis.entries("Main") + self.analysis.entries("Extra")
+        self.wall.set_cards([self._wall_card(entry) for entry in entries], deal=deal)
+        self._show_strip(slide=False)
         self._show_summary()
         self._show_deck_winrate()
 
-        name_font = tkfont.Font(font=self.font_name)
-        # Breite für den Namen: Fenster minus Ränder, Scrollleiste, Bild und die Zahlen-Spalten
-        name_width = max(int(80 * self.s), self._width - sum(self.columns) - self._bar_width - self.art_size
-                         - int(40 * self.s))
-        for i, entry in enumerate(analysis.entries("Main")):
-            self._add_row(entry, ROW_ALT if i % 2 else BG, name_font, name_width)
-        extras = analysis.entries("Extra")
-        if extras:
-            tk.Label(self.list_inner, text="Extra Deck", fg=GOLD, bg=BG, font=font(SIZE_TEXT, self.s, bold=True,
-                     serif=True), anchor="w").pack(fill=tk.X, pady=(int(8 * self.s), 2))
-            for i, entry in enumerate(extras):
-                self._add_row(entry, ROW_ALT if i % 2 else BG, name_font, name_width)
-        self.list_canvas.yview_moveto(0)
-        self._load_missing_images()
-        self._start_art()
+    def _wall_card(self, entry: DeckEntry) -> WallCard:
+        if entry.zone == "Extra":
+            return WallCard(entry.key, entry.name, entry.copies, "", None,
+                            entry.name + (f", {entry.copies}×" if entry.copies > 1 else ""), extra=True)
+        stats = self.analysis.stats(entry)
+        starter, handtrap = stats.starter.starter, stats.handtrap.handtrap
+        role = ("both" if starter and handtrap else "starter" if starter else "handtrap" if handtrap
+                else "unknown" if starter is None or handtrap is None else None)
+        chance, tip = f"{stats.first * 100:.0f} %", entry.name
+        if self.show_second.get():
+            chance = f"{stats.first * 100:.0f} / {stats.second * 100:.0f}"
+            tip += f": 1. Zug {pct(stats.first)}, 2. Zug {pct(stats.second)}"
+        return WallCard(entry.key, entry.name, entry.copies, chance, role, tip)
+
+    def _entry(self, key: Optional[str]) -> Optional[DeckEntry]:
+        if key is None or self.analysis is None:
+            return None
+        return next((e for e in self.analysis.entries("Main") if e.key == key), None)
 
     def _show_summary(self) -> None:
-        """Chancen auf Starter/Handtrap und die Kartenzahlen."""
+        """Chancen auf Starter/Handtrap, Verteilung in der Leiste unten und die Kartenzahlen."""
         analysis = self.analysis
-        starters, unknown = analysis.starter_copies()
-        handtraps, _ = analysis.handtrap_copies()
-        starter_first, starter_second = analysis.starter_odds()
-        handtrap_first, handtrap_second = analysis.handtrap_odds()
-        self.starter_odds.config(text=pct(starter_first))
-        self.handtrap_odds.config(text=pct(handtrap_first))
-        if self.show_second.get():
-            self.second_odds.config(text=f"Als Zweiter ({HAND_SECOND} Karten): {pct(starter_second)} Starter, "
-                                         f"{pct(handtrap_second)} Handtrap")
-            self.second_odds.pack(fill=tk.X, before=self.counts_label)
-        else:
-            self.second_odds.pack_forget()
-        text = (f"{analysis.main_size} Karten im Main Deck, {analysis.sizes.get('Extra', 0)} im Extra Deck, "
-                f"{starters} Starter und {handtraps} Handtraps")
+        self.starter_kpi.set(analysis.starter_odds()[0], analysis.starter_copies()[0])
+        self.handtrap_kpi.set(analysis.handtrap_odds()[0], analysis.handtrap_copies()[0])
+        self._update_overview()
+        if self.status_label.cget("fg") == MUTED or not self.status_label.cget("text"):
+            self._show_counts()
+
+    def _counts_text(self) -> str:
+        analysis = self.analysis
+        text = f"{analysis.main_size} Karten im Main Deck, {analysis.sizes.get('Extra', 0)} im Extra Deck"
+        unknown = analysis.starter_copies()[1]
         if unknown:
-            text += f" ({unknown} Karte(n) ohne Einstufung nicht mitgezählt)"
-        self.counts_label.config(text=text)
+            text += f", {unknown} ohne Einstufung"
+        if self.show_second.get():
+            text += (f". Als Zweiter {pct(analysis.starter_odds()[1])} Starter, "
+                     f"{pct(analysis.handtrap_odds()[1])} Handtrap")
+        return text
 
-    def _photo(self, key: str, color: str):
-        """Bild der Zeile (Ausschnitt mit Rahmenfarbe); solange es nicht fertig vorbereitet ist der Platzhalter."""
-        ident = (key, color) if (key, color) in self._photos else ("", color)
-        if ident not in self._photos:
-            self._photos[ident] = ImageTk.PhotoImage(art_image(None, self.art_size, color), master=self.win)
-        return self._photos[ident]
+    def _on_pick(self, key: Optional[str]) -> None:
+        """Klick auf eine Karte: unten ihre Einstufung; noch ein Klick (oder daneben) zeigt wieder die Übersicht."""
+        self._picked = None if key == self._picked else key
+        self.wall.select(self._picked)
+        self._show_strip()
 
-    def _start_art(self) -> None:
-        """Vorhandene, noch nicht fertige Zeilenbilder im Hintergrund laden und skalieren (ersetzt eine laufende)."""
-        self._art_stop.set()
-        self._art_stop, self._art_queue = threading.Event(), queue.Queue()
-        jobs = [(key, path, color) for key, (_, color) in self._art.items() if (key, color) not in self._photos
-                for path in [card_images.image_path(key, self.image_folder)] if os.path.exists(path)]
-        if jobs:
-            threading.Thread(target=_prepare_art, args=(jobs, self.art_size, self._art_queue, self._art_stop),
-                             daemon=True).start()
+    def _set_focus(self, role: str) -> None:
+        self._focus = None if self._focus == role else role
+        self.starter_kpi.set_on(self._focus == "starter")
+        self.handtrap_kpi.set_on(self._focus == "handtrap")
+        self.wall.focus(self._focus)
 
-    def _show_art(self) -> None:
-        """Takt: je Aufruf nur wenige fertige Bilder zu PhotoImage machen (nur im Tk-Thread erlaubt)."""
-        for _ in range(ART_PER_TICK):
-            try:
-                key, color, image = self._art_queue.get_nowait()
-            except queue.Empty:
-                return
-            self._photos[(key, color)] = ImageTk.PhotoImage(image, master=self.win)
-            if key in self._art and self._art[key][1] == color:
-                self._art[key][0].config(image=self._photos[(key, color)])
+    def _toggle_order(self) -> None:
+        self.settings[BY_ROLE_KEY] = not self.wall.by_role
+        self.save_settings()
+        self.wall.set_order(self.settings[BY_ROLE_KEY])
+        self._show_order()
 
-    def _load_missing_images(self) -> None:
-        """Fehlende Kartenbilder einmal im Hintergrund laden; _poll tauscht danach nur die Bilder der Zeilen aus."""
-        missing = [key for key in self._art if not os.path.exists(card_images.image_path(key, self.image_folder))]
-        if not missing or (self._download is not None and self._download.is_alive()):
-            return
-        self._images_loaded = threading.Event()
-        self._download = threading.Thread(target=_download_images, args=(missing, self.image_folder,
-                                                                        self._images_loaded), daemon=True)
-        self._download.start()
-
-    def _show_new_images(self) -> None:
-        if not self._images_loaded.is_set():
-            return
-        self._images_loaded.clear()
-        self._start_art()
-
-    def _add_row(self, entry: DeckEntry, bg: str, name_font, name_width: int) -> None:
-        s, analysis = self.s, self.analysis
-        info = analysis.info(entry)
-        row = tk.Frame(self.list_inner, bg=bg)
-        row.pack(fill=tk.X)
-        row.grid_columnconfigure(0, weight=1)
-        for col, width in enumerate(self.columns, 1):
-            row.grid_columnconfigure(col, minsize=width)
-        left = tk.Frame(row, bg=bg)
-        left.grid(row=0, column=0, sticky="w")
-        color = frame_color(info.frame) if info else MUTED
-        art = tk.Label(left, image=self._photo(entry.key, color), bg=bg, bd=0)
-        art.pack(side=tk.LEFT, padx=(int(6 * s), int(8 * s)), pady=int(2 * s))
-        if entry.key.isdigit():
-            self._art[entry.key] = (art, color)
-        names = tk.Frame(left, bg=bg)
-        names.pack(side=tk.LEFT)
-        tk.Label(names, text=self._fit(entry.name, name_font, name_width), fg=TEXT, bg=bg, font=self.font_name,
-                 anchor="w", padx=0).pack(anchor="w")
-        tk.Label(row, text=f"×{entry.copies}", fg=AMBER, bg=bg, font=self.font_bold, padx=int(6 * s)).grid(
-            row=0, column=1, sticky="e")
-        if entry.zone == "Main":
-            stats = analysis.stats(entry)
-            values = [(pct(stats.first), TEXT)] + ([(pct(stats.second), MUTED)] if self.show_second.get() else [])
-            self._add_ratings(entry, names, bg)
-        else:
-            values = [("–", MUTED)] * (len(self.columns) - 1)
-        for col, (text, value_color) in enumerate(values, 2):
-            tk.Label(row, text=text, fg=value_color, bg=bg, font=self.font, padx=int(6 * s)).grid(
-                row=0, column=col, sticky="e")
-        self._rows[entry.key] = row
-        self._row_bg[entry.key] = bg
-
-    def _add_ratings(self, entry: DeckEntry, parent: tk.Frame, bg: str) -> None:
-        """Zeile "Starter  Handtrap" unter dem Namen: Klick ändert die Einstufung, Rechtsklick → wieder automatisch."""
-        line = tk.Frame(parent, bg=bg)
-        line.pack(anchor="w")
-        labels = []
-        for (text, color), toggle, reset in zip(self._rating_cells(entry),
-                                                (self._toggle_starter, self._toggle_handtrap),
-                                                (self._reset_starter, self._reset_handtrap)):
-            # Chip: 1 px Rand in der Schriftfarbe, damit er als Schaltfläche erkannt wird
-            label = tk.Label(line, text=text, fg=color, bg=bg, font=self.font_small, bd=0, padx=int(5 * self.s), pady=0,
-                             highlightthickness=1, highlightbackground=color, highlightcolor=color)
-            label.pack(side=tk.LEFT, padx=(0, int(6 * self.s)), pady=(int(2 * self.s), 0))
-            if not entry.key.startswith("?") and self.stats_db is not None:
-                label.config(cursor="hand2")
-                label.bind("<Enter>", lambda e, w=label: w.config(bg=GOLD_HOVER))
-                label.bind("<Leave>", lambda e, w=label, k=entry.key: w.config(
-                    bg=HIGHLIGHT if self._highlighted == k else self._row_bg[k]))
-                label.bind("<Button-1>", lambda e, en=entry, f=toggle: f(en))
-                label.bind("<Button-3>", lambda e, en=entry, f=reset: f(en))
-            labels.append(label)
-        self._role_labels[entry.key] = tuple(labels)
-
-    def _rating_cells(self, entry: DeckEntry) -> List[tuple]:
-        """[(Text, Farbe)] für Starter und Handtrap einer Zeile des Main Decks."""
-        starter, handtrap = self.analysis.starter(entry), self.analysis.handtrap(entry)
-        cells = []
-        for caption, yes, value, manual in (("Starter", GOOD, starter.starter, starter.manual),
-                                            ("Handtrap", HAND, handtrap.handtrap, handtrap.manual)):
-            text = caption + ("?" if value is None else "") + (" ✎" if manual else "")
-            cells.append((text, {True: yes, False: DIM, None: WARN}[value]))
-        return cells
+    def _show_order(self) -> None:
+        self.sort_btn.config(text="Wie im Deck" if self.wall.by_role else "Nach Rolle")
 
     def _rerate(self, entry: DeckEntry) -> None:
-        """Nach einer geänderten Einstufung nur die zwei Labels und die Zusammenfassung neu setzen (die ganze Liste
-        neu zu bauen dauert ~170 ms je Klick und springt nach oben)."""
-        for label, (text, color) in zip(self._role_labels[entry.key], self._rating_cells(entry)):
-            label.config(text=text, fg=color, highlightbackground=color, highlightcolor=color)
+        """Nach einer geänderten Einstufung nur diese Karte und die Zahlen neu setzen; die Reihenfolge bleibt, damit
+        die Karte nicht unter der Maus wegspringt."""
+        self.wall.update_card(self._wall_card(entry))
         self._show_summary()
+
+    def _rate_starter(self, entry: DeckEntry, value: bool) -> None:
+        self.analysis.set_starter(entry, value)
+        self._rated(entry)
+
+    def _rate_handtrap(self, entry: DeckEntry, value: bool) -> None:
+        self.analysis.set_handtrap(entry, value)
+        self._rated(entry)
+
+    def _reset_ratings(self, entry: DeckEntry) -> None:
+        """Eigene Einstufung zurücknehmen: wieder automatisch."""
+        self.analysis.set_starter(entry, None)
+        self.analysis.set_handtrap(entry, None)
+        self._rated(entry)
+
+    def _rated(self, entry: DeckEntry) -> None:
+        self._rerate(entry)
+        # Leiste erst nach der Bewegung des Umschalters neu aufbauen ("Automatisch" kommt dazu bzw. geht)
+        self.win.after(motion.STANDARD + 40 if motion.enabled() else 1, self._refresh_card, entry.key)
+
+    def _refresh_card(self, key: str) -> None:
+        if not self.closed and self._picked == key:
+            self._show_strip(slide=False)
 
     @staticmethod
     def _fit(text: str, font: tkfont.Font, width: int) -> str:
@@ -1203,51 +1216,10 @@ class ExtrasPanel:
             text = text[:-1]
         return text + "…"
 
-    def _toggle_starter(self, entry: DeckEntry) -> None:
-        current = self.analysis.starter(entry).starter
-        self.analysis.set_starter(entry, not current)
-        self._rerate(entry)
-
-    def _reset_starter(self, entry: DeckEntry) -> None:
-        self.analysis.set_starter(entry, None)
-        self._rerate(entry)
-
-    def _toggle_handtrap(self, entry: DeckEntry) -> None:
-        self.analysis.set_handtrap(entry, not self.analysis.handtrap(entry).handtrap)
-        self._rerate(entry)
-
-    def _reset_handtrap(self, entry: DeckEntry) -> None:
-        self.analysis.set_handtrap(entry, None)
-        self._rerate(entry)
-
     def _highlight(self, key: Optional[str]) -> None:
-        if self._highlighted == key:
-            return
-        for k, color in ((self._highlighted, None), (key, HIGHLIGHT)):
-            row = self._rows.get(k) if k else None
-            if row is None:
-                continue
-            self._paint(row, color or self._row_bg[k])
-        self._highlighted = key
-        row = self._rows.get(key) if key else None
-        if row is not None:
-            self._scroll_into_view(row)
-
-    @staticmethod
-    def _paint(widget: tk.Misc, bg: str) -> None:
-        """Hintergrund der Zeile samt allen verschachtelten Widgets (das Bild selbst bleibt)."""
-        widget.config(bg=bg)
-        for child in widget.winfo_children():
-            ExtrasPanel._paint(child, bg)
-
-    def _scroll_into_view(self, row: tk.Frame) -> None:
-        total = max(1, self.list_inner.winfo_height())
-        top, bottom = row.winfo_y() / total, (row.winfo_y() + row.winfo_height()) / total
-        view_top, view_bottom = self.list_canvas.yview()
-        if top < view_top:
-            self.list_canvas.yview_moveto(top)
-        elif bottom > view_bottom:
-            self.list_canvas.yview_moveto(bottom - (view_bottom - view_top))
+        if self._highlighted != key:
+            self._highlighted = key
+            self.wall.highlight(key)
 
     def _update_calculator(self) -> None:
         try:
@@ -1255,7 +1227,7 @@ class ExtrasPanel:
         except (tk.TclError, ValueError):
             self.calc_result.config(text="–")
             return
-        self.calc_result.config(text=f"→ {pct(p_at_least(deck, min(copies, deck), hand, at_least))}")
+        self.calc_result.config(text=f"{pct(p_at_least(deck, min(copies, deck), hand, at_least))}")
 
     def _rescan(self) -> None:
         if not self.scanning:
@@ -1269,8 +1241,7 @@ class ExtrasPanel:
             self._update_change_warning()
             self._show_guide_result()
             self._show_history_result()
-            self._show_new_images()
-            self._show_art()
+            self.wall.poll()
             clear_changed("extras-poll")
         except Exception:  # sonst schriebe ein Dauerfehler 20× je Sekunde einen Traceback ins Log
             dlog_changed("extras-poll", "[DECK-FENSTER] Fehler im Takt:\n" + traceback.format_exc())

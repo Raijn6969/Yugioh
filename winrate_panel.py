@@ -136,7 +136,7 @@ class WinratePanel:
         self.font_small = font(SIZE_SMALL, s)
         self.font_small_bold = font(SIZE_SMALL, s, bold=True)
         self.font_head = font(SIZE_TITLE, s, bold=True)
-        self.font_big = font(SIZE_NUM, s, bold=True, mono=True)
+        self.font_big = font(SIZE_NUM, s, bold=True)
         self._section_headers = {}   # key -> (header_frame, arrow_label)
         self._section_items = {}     # key -> [(widget, pack_kwargs), ...]
 
@@ -490,7 +490,7 @@ class WinratePanel:
             stats = opponent.stats
             cells = (rate_text(stats.second_wins, stats.second), rate_text(stats.first_wins, stats.first),
                      record_text(stats), rate_text(stats.wins, stats.matches))
-        mono = font(SIZE_SMALL, s, mono=True)
+        mono = font(SIZE_SMALL, s, bold=True)
         for width, text in zip(OPPONENT_COLUMNS, cells):
             tk.Label(row, text=text, fg=MUTED, bg=bg, font=mono, width=width, anchor="e").pack(side=tk.RIGHT)
         name = "" if opponent is None else f"vs {opponent.opp_name}"
@@ -563,7 +563,7 @@ class WinratePanel:
         if self._has_replay(match):
             replay_btn = RoundedButton(slot, text="▶ Replay", command=lambda i=index: self.view_duel(i, replay=True),
                                        font=self.font_small, padx=int(8 * s), pady=int(3 * s), radius=int(6 * s),
-                                       role="success")
+                                       role="neutral")
             replay_btn.pack(expand=True)  # mittig in der Spalte
             slot.config(height=replay_btn.winfo_reqheight())  # sonst wird der Knopf abgeschnitten
         text = tk.Frame(row, bg=bg)

@@ -1,0 +1,473 @@
+"""
+Gemeinsame Bausteine der Fenster: Umschalter (Segment), Schalter (Toggle), Balken (Meter), Symbolleiste (Rail),
+Leiste unten (Strip), Ladeansicht (Skeleton) und Tooltip (add_tip). Alles auf Zeichenflächen, damit sich Marken und
+Balken weich bewegen lassen; ohne Animation (motion) steht sofort der Endzustand da.
+"""
+
+import tkinter as tk
+import tkinter.font as tkfont
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+import motion
+from dark_scrollbar import DarkScrollbar, bind_wheel
+from rounded_button import shared_body
+from window_style import (BG, EDGE, HIGHLIGHT, INK, LINE, MUTED, PANEL, RADIUS, RADIUS_BIG, RAIL,
+                          SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, TRACK, font, icon_font, show_tip)
+
+TIP_DELAY_MS = 250
+EDGE_PAD = 15  # Rand der Ansichten rechts (links gibt ihn das Deck-Fenster vor)
+
+
+# ── Tooltip ──
+def add_tip(widget: tk.Misc, text, scale: float = 1.0) -> None:
+    """Tooltip nach kurzem Verweilen; text ist ein Text oder eine Funktion (leer = keiner)."""
+    state = {"job": None, "tip": None}
+
+    def hide(_event=None) -> None:
+        if state["job"] is not None:
+            widget.after_cancel(state["job"])
+            state["job"] = None
+        if state["tip"] is not None:
+            state["tip"].destroy()
+            state["tip"] = None
+
+    def show() -> None:
+        state["job"] = None
+        content = text() if callable(text) else text
+        if content and widget.winfo_viewable():
+            state["tip"] = show_tip(widget, content, widget.winfo_rootx(),
+                                    widget.winfo_rooty() + widget.winfo_height() + int(5 * scale), scale)
+
+    def enter(_event) -> None:
+        hide()
+        state["job"] = widget.after(TIP_DELAY_MS, show)
+
+    widget.bind("<Enter>", enter, add="+")
+    for event in ("<Leave>", "<ButtonPress>", "<Unmap>", "<Destroy>"):
+        widget.bind(event, hide, add="+")
+
+
+# ── Umschalter ──
+class Segment(tk.Canvas):
+    """Eine Möglichkeit aus mehreren: Rahmen um alle, die helle Marke gleitet zur gewählten, Striche trennen die
+    übrigen. command(key) nach einem Klick (auch auf die schon gewählte nicht)."""
+
+    def __init__(self, master: tk.Misc, options: Sequence[Tuple[object, str]], value, command: Callable[[object], None],
+                 scale: float = 1.0, size: int = SIZE_SMALL, padx: int = 11, height: int = 28):
+        self.s, self.command, self.value = scale, command, value
+        self.tk_font = font(size, scale, bold=True)
+        self.padx = int(padx * scale)
+        self.bar_height = int(height * scale)
+        super().__init__(master, bg=master.cget("bg"), highlightthickness=0, bd=0, height=self.bar_height,
+                         cursor="hand2")
+        self.labels: Dict[object, str] = {}
+        self._tween = None
+        self._hover = None
+        self._mark = [0.0, 0.0]  # linke und rechte Kante der Marke
+        self.bind("<Button-1>", lambda e: self.invoke(self._at(e.x)))
+        self.bind("<Motion>", lambda e: self._set_hover(self._at(e.x)))
+        self.bind("<Leave>", lambda e: self._set_hover(None))
+        self.set_options(options)
+
+    def set_options(self, options: Sequence[Tuple[object, str]]) -> None:
+        """Beschriftungen neu setzen (z. B. mit Anzahl); die Auswahl bleibt."""
+        self.labels = dict(options)
+        measure = tkfont.Font(root=self, font=self.tk_font).measure
+        x, self._cells = 1, {}
+        for key, label in self.labels.items():
+            width = measure(label) + 2 * self.padx
+            self._cells[key] = (x, x + width)
+            x += width
+        self.total = x + 1
+        self.config(width=self.total)
+        self._mark = [float(v) for v in self._cells.get(self.value, (0, 0))]
+        self._draw()
+
+    def set(self, value) -> None:
+        """Auswahl setzen, ohne command aufzurufen."""
+        if value == self.value or value not in self._cells:
+            return
+        self.value = value
+        start, end = list(self._mark), self._cells[value]
+        if self._tween is not None:
+            self._tween.cancel()
+
+        def step(q: float) -> None:
+            # die Kante in Laufrichtung eilt voraus, die andere zieht nach
+            lead, trail = min(1.0, q * 1.25), q * q
+            right = end[0] >= start[0]
+            self._mark = [start[0] + (end[0] - start[0]) * (trail if right else lead),
+                          start[1] + (end[1] - start[1]) * (lead if right else trail)]
+            self._draw()
+
+        self._tween = motion.tween(self, motion.STANDARD, step)
+
+    def invoke(self, value) -> None:
+        if value is None or value == self.value or value not in self._cells:
+            return
+        self.set(value)
+        self.command(value)
+
+    def _at(self, x: int):
+        return next((key for key, (left, right) in self._cells.items() if left <= x < right), None)
+
+    def _set_hover(self, key) -> None:
+        if key != self._hover:
+            self._hover = key
+            self._draw()
+
+    def _draw(self) -> None:
+        self.delete("all")
+        height, s = self.bar_height, self.s
+        self._images = [shared_body(self, self.total, height, RADIUS, RAIL, EDGE, self.cget("bg"))]
+        self.create_image(0, 0, image=self._images[0], anchor="nw")
+        left, right = (round(v) for v in self._mark)
+        keys = list(self._cells)
+        for key in keys[1:]:  # Trennstrich – nicht direkt neben der Marke, die trennt selbst
+            x = self._cells[key][0]
+            if not left - 2 <= x <= right + 2:
+                self.create_line(x, int(7 * s), x, height - int(7 * s), fill=TRACK)
+        if right - left > 4:
+            pad = int(2 * s) + 1
+            self._images.append(shared_body(self, right - left - 2, height - 2 * pad, RADIUS - 1, HIGHLIGHT, TEXT, RAIL))
+            self.create_image(left + 1, pad, image=self._images[1], anchor="nw")
+        for key, (x1, x2) in self._cells.items():
+            self.create_text((x1 + x2) // 2, height // 2, text=self.labels[key], font=self.tk_font,
+                             fill=TEXT if key in (self.value, self._hover) else MUTED)
+
+
+# ── Schalter an/aus ──
+class Toggle(tk.Canvas):
+    """Schalter für die Optionen: Knubbel gleitet, an = helle Fläche. set() ohne command."""
+
+    def __init__(self, master: tk.Misc, on: bool, scale: float = 1.0):
+        self.s, self.on = scale, bool(on)
+        self.w, self.h = int(38 * scale), int(22 * scale)
+        super().__init__(master, width=self.w, height=self.h, bg=master.cget("bg"), highlightthickness=0, bd=0,
+                         cursor="hand2")
+        self._pos = float(self.on)
+        self._tween = None
+        self._draw()
+
+    def set(self, on: bool) -> None:
+        if bool(on) == self.on:
+            return
+        self.on = bool(on)
+        start, end = self._pos, float(self.on)
+        if self._tween is not None:
+            self._tween.cancel()
+
+        def step(q: float) -> None:
+            self._pos = start + (end - start) * q
+            self._draw()
+
+        self._tween = motion.tween(self, motion.STANDARD, step)
+
+    def _draw(self) -> None:
+        self.delete("all")
+        q = round(self._pos * 6) / 6  # wenige Farbstufen, jede ist ein Bild
+        knob = self.h - 2 * int(4 * self.s)
+        fill = motion.mix(RAIL, TEXT, q)
+        self._images = [shared_body(self, self.w, self.h, RADIUS_BIG, fill, motion.mix(EDGE, TEXT, q), self.cget("bg")),
+                        shared_body(self, knob, knob, RADIUS, motion.mix(EDGE, INK, q), motion.mix(EDGE, INK, q), fill)]
+        gap = int(4 * self.s)
+        self.create_image(0, 0, image=self._images[0], anchor="nw")
+        self.create_image(gap + (self.w - 2 * gap - knob) * self._pos, gap, image=self._images[1], anchor="nw")
+
+
+# ── Balken ──
+class Meter(tk.Canvas):
+    """Waagrechter Balken 0…1. Füllt seine Breite; set() lässt ihn von der bisherigen Länge aus wachsen."""
+
+    def __init__(self, master: tk.Misc, color: str = TEXT, height: int = 7, width: int = 60, value: float = 0.0):
+        super().__init__(master, width=width, height=height, bg=TRACK, highlightthickness=0, bd=0)
+        self.value = self._shown = value
+        self._tween = None
+        self._bar = self.create_rectangle(0, 0, 0, height, fill=color, width=0)
+        self.bind("<Configure>", lambda e: self._draw())
+
+    def set(self, value: float, color: Optional[str] = None, delay: int = 0) -> None:
+        self.value = min(1.0, max(0.0, value))
+        if color is not None:
+            self.itemconfigure(self._bar, fill=color)
+        start, end = self._shown, self.value
+        if self._tween is not None:
+            self._tween.cancel()
+
+        def step(q: float) -> None:
+            self._shown = start + (end - start) * q
+            self._draw()
+
+        self._tween = motion.tween(self, motion.SLOW, step, delay=delay)
+
+    def _draw(self) -> None:
+        width = max(self.winfo_width(), 1)
+        # Alles über 0 bleibt als schmaler Strich sichtbar
+        filled = max(2, round(width * self._shown)) if self._shown > 0.001 else 0
+        self.coords(self._bar, 0, 0, filled, self.winfo_reqheight())
+
+
+# ── Symbolleiste links ──
+class RailItem:
+    def __init__(self, rail: "Rail", name: str, glyph: str, command: Callable[[], None]):
+        self.rail, self.name, self.glyph, self.command = rail, name, glyph, command
+        self.y = 0
+
+    @property
+    def active(self) -> bool:
+        return self.rail.current == self.name
+
+    def invoke(self) -> None:
+        self.command()
+
+
+class Rail(tk.Canvas):
+    """Symbole untereinander; die Marke gleitet zum offenen Punkt. Verweilt die Maus, klappt die Leiste mit den Namen
+    auf (liegt dann über der Ansicht). None in `items` = Trennlinie zwischen zwei Gruppen; der letzte Punkt sitzt
+    unten. Der Aufrufer platziert mit place(x=0, y=0, relheight=1)."""
+
+    WIDTH, WIDE = 52, 150
+    CELL, TILE = 43, 40
+    OPEN_DELAY_MS = 180
+
+    def __init__(self, master: tk.Misc, items: Sequence[Optional[Tuple[str, str, Callable[[], None]]]],
+                 scale: float = 1.0):
+        self.s = scale
+        self.closed_width, self.open_width = int(self.WIDTH * scale), int(self.WIDE * scale)
+        super().__init__(master, width=self.closed_width, bg=RAIL, highlightthickness=0, bd=0, cursor="hand2")
+        self.items: Dict[str, RailItem] = {}
+        self._lines: List[int] = []
+        self.current: Optional[str] = None
+        self._mark: Optional[List[float]] = None  # Ober- und Unterkante der Marke
+        self._hover: Optional[str] = None
+        self._tween = self._width_tween = None
+        self._open_job = None
+        y = int(14 * scale)
+        for item in items:
+            if item is None:
+                self._lines.append(y + int(5 * scale))
+                y += int(13 * scale)
+                continue
+            entry = RailItem(self, *item)
+            entry.y = y
+            self.items[entry.name] = entry
+            y += int(self.CELL * scale)
+        self._last = entry.name
+        self.min_height = y
+        self.bind("<Configure>", self._on_configure)
+        self.bind("<Button-1>", self._on_click)
+        self.bind("<Motion>", lambda e: self._set_hover(self._at(e.y)))
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+
+    def select(self, name: Optional[str]) -> None:
+        if name == self.current:
+            return
+        self.current = name
+        if self._tween is not None:
+            self._tween.cancel()
+        if name is None:
+            self._mark = None
+            self._draw()
+            return
+        top = self.items[name].y
+        end = (top, top + int(self.TILE * self.s))
+        start = self._mark or list(end)
+
+        def step(q: float) -> None:
+            lead, trail = min(1.0, q * 1.3), q * q
+            down = end[0] >= start[0]
+            self._mark = [start[0] + (end[0] - start[0]) * (trail if down else lead),
+                          start[1] + (end[1] - start[1]) * (lead if down else trail)]
+            self._draw()
+
+        self._tween = motion.tween(self, motion.STANDARD + 60, step)
+
+    def _on_configure(self, event) -> None:
+        last = self.items[self._last]
+        bottom = max(self.min_height - int(self.CELL * self.s), event.height - int(54 * self.s))
+        if bottom != last.y:
+            last.y = bottom
+            if self.current == self._last:
+                self._mark = [bottom, bottom + int(self.TILE * self.s)]
+        self._draw()
+
+    def _at(self, y: int) -> Optional[str]:
+        return next((n for n, item in self.items.items() if item.y <= y < item.y + int(self.TILE * self.s)), None)
+
+    def _on_click(self, event) -> None:
+        name = self._at(event.y)
+        if name is not None:
+            self._collapse()
+            self.items[name].invoke()
+
+    def _set_hover(self, name: Optional[str]) -> None:
+        if name != self._hover:
+            self._hover = name
+            self._draw()
+
+    def _on_enter(self, _event) -> None:
+        self._cancel_open()
+        self._open_job = self.after(self.OPEN_DELAY_MS, lambda: self._set_width(self.open_width))
+
+    def _on_leave(self, _event) -> None:
+        self._set_hover(None)
+        self._collapse()
+
+    def _cancel_open(self) -> None:
+        if self._open_job is not None:
+            self.after_cancel(self._open_job)
+            self._open_job = None
+
+    def _collapse(self) -> None:
+        self._cancel_open()
+        self._set_width(self.closed_width)
+
+    def _set_width(self, target: int) -> None:
+        self._open_job = None
+        start = int(self.cget("width"))
+        if self._width_tween is not None:
+            self._width_tween.cancel()
+        if start == target:
+            return
+        self.tk.call("raise", self._w)  # über die Ansicht (Canvas.lift() meint Zeichen-Elemente)
+        self._width_tween = motion.tween(self, motion.STANDARD,
+                                         lambda q: self.config(width=round(start + (target - start) * q)))
+
+    def _draw(self) -> None:
+        self.delete("all")
+        s = self.s
+        side = int(6 * s)
+        tile = int(self.TILE * s)
+        self._images = []
+        for name, top, fill in ((self._hover, None, PANEL), (self.current, self._mark, HIGHLIGHT)):
+            if name is None or (name == self._hover == self.current and top is None):
+                continue
+            y1, y2 = top or (self.items[name].y, self.items[name].y + tile)
+            self._images.append(shared_body(self, tile, max(4, round(y2 - y1)), RADIUS_BIG, fill, fill, RAIL))
+            self.create_image(side, round(y1), image=self._images[-1], anchor="nw")
+        for y in self._lines:
+            self.create_line(int(12 * s), y, self.closed_width - int(12 * s), y, fill=TRACK)
+        for name, item in self.items.items():
+            color = TEXT if name in (self.current, self._hover) else MUTED
+            middle = item.y + tile // 2
+            self.create_text(side + tile // 2, middle, text=item.glyph, fill=color, font=icon_font(SIZE_TITLE, s))
+            self.create_text(self.closed_width + int(4 * s), middle, text=name, fill=color, anchor="w",
+                             font=font(SIZE_TEXT, s, bold=True))
+        if int(self.cget("width")) > self.closed_width:
+            x = int(self.cget("width")) - 1
+            self.create_line(x, 0, x, self.winfo_height(), fill=TRACK)
+
+
+# ── Scrollbarer Bereich ──
+class ScrollFrame(tk.Frame):
+    """Scrollbarer Inhalt in `inner`. Der Inhalt endet 15 px vor dem rechten Fensterrand, in diesem Streifen liegt die
+    Scrollleiste – so stehen die rechten Kanten aller Ansichten übereinander (siehe EDGE_PAD)."""
+
+    def __init__(self, master: tk.Misc, scale: float = 1.0):
+        super().__init__(master, bg=BG)
+        self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
+        self.bar = DarkScrollbar(self, command=self.canvas.yview, bg=BG, scale=scale)
+        self.canvas.config(yscrollcommand=self.bar.set)
+        self.bar.pack(side=tk.RIGHT, fill=tk.Y, padx=(int(4 * scale), int(3 * scale)))
+        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.inner = tk.Frame(self.canvas, bg=BG)
+        window = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
+        self.inner.bind("<Configure>", lambda e: self.canvas.config(scrollregion=(0, 0, e.width, e.height)))
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(window, width=e.width))
+        bind_wheel(self.canvas)
+
+
+# ── Leiste unten ──
+class Strip(tk.Canvas):
+    """Dunkle, abgerundete Fläche am Fuß der Ansicht. content() liefert einen leeren Rahmen für neuen Inhalt; der
+    alte verschwindet und der neue gleitet ein Stück herein."""
+
+    def __init__(self, master: tk.Misc, scale: float = 1.0, height: int = 122):
+        self.s, self.pad = scale, int(12 * scale)
+        super().__init__(master, bg=master.cget("bg"), height=int(height * scale), highlightthickness=0, bd=0)
+        self.inner: Optional[tk.Frame] = None
+        self._window = None
+        self.bind("<Configure>", self._draw)
+
+    def content(self, slide: bool = True) -> tk.Frame:
+        if self.inner is not None:
+            self.delete(self._window)
+            self.inner.destroy()
+        self.inner = tk.Frame(self, bg=RAIL)
+        self._window = self.create_window(self.pad, self.pad, window=self.inner, anchor="nw")
+        self._size()
+        if slide:
+            offset, window = int(12 * self.s), self._window
+            motion.tween(self, motion.STANDARD,
+                         lambda q: self.coords(window, self.pad + round(offset * (1 - q)), self.pad))
+        return self.inner
+
+    def _size(self) -> None:
+        if self._window is not None and self.winfo_width() > 1:
+            self.itemconfigure(self._window, width=self.winfo_width() - 2 * self.pad,
+                               height=self.winfo_height() - 2 * self.pad)
+
+    def _draw(self, event) -> None:
+        self.delete("back")
+        self._image = shared_body(self, event.width, event.height, RADIUS_BIG, RAIL, RAIL, self.cget("bg"))
+        self.create_image(0, 0, image=self._image, anchor="nw", tags="back")
+        self.tag_lower("back")
+        self._size()
+
+
+# ── Ladeansicht ──
+class Skeleton(tk.Canvas):
+    """Graue Platzhalter in der Form des kommenden Inhalts, solange er aus dem Internet lädt: kind "rows" (Listen mit
+    Kartenbildern) oder "grid" (Kartenraster). Pulsiert langsam und nur, solange sie zu sehen ist; stop() entfernt sie."""
+
+    PULSE_MS = 1100
+
+    def __init__(self, master: tk.Misc, kind: str = "rows", scale: float = 1.0):
+        super().__init__(master, bg=BG, highlightthickness=0, bd=0)
+        self.kind, self.s = kind, scale
+        self._up = False
+        self._tween = None
+        self.bind("<Configure>", self._draw)
+        self._pulse()
+
+    def _box(self, x1: float, y1: float, x2: float, y2: float) -> None:
+        self.create_rectangle(x1, y1, x2, y2, fill=PANEL, width=0, tags="part")
+
+    def _draw(self, event) -> None:
+        self.delete("all")
+        s, width = self.s, event.width
+        if self.kind == "grid":
+            w, h, columns = int(61 * s), int(89 * s), 7
+            gap = (width - columns * w) / (columns - 1)
+            for i in range(columns * (event.height // int(133 * s) + 1)):
+                x, y = (i % columns) * (w + gap), int(30 * s) + (i // columns) * int(133 * s)
+                self._box(x, y, x + w, y + h)
+            return
+        for i in range(event.height // int(71 * s) + 1):
+            y = i * int(71 * s) + int(8 * s)
+            left = int(92 * s)
+            room = width - left - int(60 * s)
+            for x in (0, int(41 * s)):
+                self._box(x, y, x + int(38 * s), y + int(55 * s))
+            self._box(left, y + int(12 * s), left + room * (.62, .48, .70, .55)[i % 4], y + int(23 * s))
+            self._box(left, y + int(32 * s), left + room * (.80, .66, .74, .88)[i % 4], y + int(42 * s))
+            self._box(width - int(46 * s), y + int(20 * s), width, y + int(34 * s))
+
+    def _pulse(self) -> None:
+        if not motion.enabled():
+            return
+        self._up = not self._up
+        start, end = (PANEL, HIGHLIGHT) if self._up else (HIGHLIGHT, PANEL)
+        self._tween = motion.tween(self, self.PULSE_MS,
+                                   lambda q: self.itemconfigure("part", fill=motion.mix(start, end, q)), self._pulse)
+
+    def stop(self) -> None:
+        if self._tween is not None:
+            self._tween.cancel()
+        if self.winfo_exists():
+            self.destroy()
+
+
+def divider(master: tk.Misc) -> tk.Frame:
+    return tk.Frame(master, bg=LINE, height=1)
