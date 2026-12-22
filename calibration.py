@@ -6,7 +6,7 @@ import tkinter as tk
 
 import win_api
 from rounded_button import RoundedButton
-from window_style import SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, font, BAD, BG, GOLD, GOOD, MUTED, PANEL, apply_frame
+from window_style import BAD, BG, GOOD, MUTED, SIZE_HEAD, SIZE_SMALL, SIZE_TEXT, TEXT, apply_frame, font
 
 
 class CalibrationWizard:
@@ -43,14 +43,14 @@ class CalibrationWizard:
         self.top.update_idletasks()  # Höhe = Inhalt; die Breite bleibt fest
         w, h = int(300 * s), self.top.winfo_reqheight()
         self.top.geometry(f"{w}x{h}+{master.winfo_x()}+{max(0, master.winfo_y() - h - 10)}")
-        apply_frame(self.top)  # runde Ecken + Goldrand wie das Overlay
+        apply_frame(self.top)  # runde Ecken und Rand wie das Overlay
 
     def _build_ui(self):
         s = self.s
-        header = tk.Frame(self.top, bg=PANEL)  # Kopf wie die Deck-Fenster: Fläche + Gold-◆
+        header = tk.Frame(self.top, bg=BG)
         header.pack(fill=tk.X)
-        tk.Label(header, text="◆ KALIBRIERUNG", fg=GOLD, bg=PANEL, font=font(SIZE_TITLE, s, bold=True)).pack(
-            side=tk.LEFT, padx=int(12 * s), pady=int(8 * s))
+        tk.Label(header, text="Kalibrierung", fg=TEXT, bg=BG, font=font(SIZE_HEAD, s, bold=True), padx=0).pack(
+            side=tk.LEFT, padx=int(15 * s), pady=(int(10 * s), 0))
 
         list_frame = tk.Frame(self.top, bg=BG, padx=int(15 * s), pady=int(10 * s))
         list_frame.pack(fill=tk.BOTH, expand=True)

@@ -43,8 +43,8 @@ LOG_ORDER = ("aktiviert", "beschworen", "zerstoert", "kosten", "material", "negi
 # diese nennt der Text zusätzlich zum Hauptereignis
 EXTRA_KINDS = ("kosten", "material", "ziel", "kontrolle", "negiert", "zerstoert", "kette")
 MARK_KINDS = ("kosten", "ziel", "negiert", "zerstoert", "angriff")  # diese bekommen ein Schild auf der Karte
-LOG_LABELS = {"kosten": "KOSTEN", "ziel": "ZIEL", "negiert": "NEGIERT", "zerstoert": "ZERSTÖRT", "angriff": "ANGRIFF",
-              "gesetzt": "GESETZT"}
+LOG_LABELS = {"kosten": "Kosten", "ziel": "Ziel", "negiert": "Negiert", "zerstoert": "Zerstört", "angriff": "Angriff",
+              "gesetzt": "Gesetzt"}
 
 
 class Move(NamedTuple):
@@ -65,7 +65,7 @@ class Step(NamedTuple):
     moves: tuple
     focus: Optional[Move]          # die Karte, um die es im Schritt geht
     lp: Dict[int, int]             # Spieler → Änderung der Lebenspunkte
-    label: str                     # Schild über der Karte ("BESCHWOREN", "LINKBESCHWÖRUNG" …)
+    label: str                     # Schild über der Karte ("Beschworen", "Linkbeschwörung" …)
     dur: float                     # Animation in Sekunden bei 1×
     marks: tuple = ()              # Mark: Kosten, Ziel, Negation, Zerstörung, Angriff (nur mit Protokoll)
     chain: Optional[dict] = None   # {"links": [{"cl", "uid", "card", "team"}], "res": auflösendes Glied} (Protokoll)
@@ -183,7 +183,7 @@ def summon_label(card_type: str) -> str:
 def activation_label(card_type: str) -> str:
     """Schild über der aktivierten Karte: Monster-Effekt → EFFEKT, sonst (auch unbekannt) AKTIVIERT."""
     low = (card_type or "").lower()
-    return "EFFEKT" if "monster" in low and not any(t in low for t in ("spell", "trap")) else "AKTIVIERT"
+    return "Effekt" if "monster" in low and not any(t in low for t in ("spell", "trap")) else "Aktiviert"
 
 
 def describe(focus: Optional[Move], kind_: str, name_of: Callable[[int], Optional[str]], my_id: int, phase: str = "",
@@ -358,8 +358,8 @@ def _log_step(frame: dict, prev_frame: Optional[dict], chain: dict, moves_: Sequ
                 parts.append(describe_event(extra, e, name_of, my_id, type_of, chain))
     card_type = type_of(focus.card) if focus.card else ""
     label = LOG_LABELS.get(kind_) or {"aktiviert": activation_label(card_type),
-                                      "beschworen": summon_label(card_type).upper() or "BESCHWOREN",
-                                      "kette": f"KETTE {main.get('n', 1)} LÖST AUF"}.get(kind_, "")
+                                      "beschworen": summon_label(card_type) or "Beschworen",
+                                      "kette": f"Kette {main.get('n', 1)} löst auf"}.get(kind_, "")
     marks = tuple(Mark(k, where(e), _locate(e["rc"], e.get("zt", 0), e.get("z"), frame, prev_frame, moves_)
                        if k == "angriff" and _attacks_card(e) else None)
                   for k, e in found if k in MARK_KINDS)[:8]
@@ -400,8 +400,8 @@ def build_steps(frames: List[dict], states: Sequence[dict], my_id: int,
             if i and before is not None and after is not None and before != after:
                 lp[team] = after - before
         card_type = type_of(focus.card) if focus is not None and focus.card else ""
-        label = {"aktiviert": activation_label, "beschworen": lambda t: summon_label(t).upper() or "BESCHWOREN",
-                 "gesetzt": lambda t: "GESETZT"}.get(kind_, lambda t: "")(card_type)
+        label = {"aktiviert": activation_label, "beschworen": lambda t: summon_label(t) or "Beschworen",
+                 "gesetzt": lambda t: "Gesetzt"}.get(kind_, lambda t: "")(card_type)
         text, marks = describe(focus, kind_, name_of, my_id, frame.get("phase") or "", type_of), ()
         if from_log is not None:
             kind_, focus, text, label, marks = from_log

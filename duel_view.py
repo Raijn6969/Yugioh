@@ -4,17 +4,18 @@ Schattenarena der Factory – Gegner oben (rötlich), du unten, in der Mitte das
 rechts, damit das Feld selbst groß ist.
 
 Gibt es zum Match einen Replay-Mitschnitt (replay_recorder: einmal das Replay in Master Duel angesehen) und wurde
-die Ansicht mit replay=True geöffnet ("▶ Replay" in der Match-Zeile), zeigt das Feld das Duell Schritt für Schritt:
+die Ansicht mit replay=True geöffnet ("Replay" in der Match-Zeile), zeigt das Feld das Duell Schritt für Schritt:
 Karten in ihren Zonen (Gegner gedreht, Verteidigung quer, verdeckt als Rückseite), Hände, oberste Karten von
 Friedhof/Deck/Extra Deck/Verbannt mit Anzahl, Lebenspunkte und Zug/Phase. Bedienung:
-Anfang, Schritt zurück/vor, Abspielen, Ende; Mitschnitte mit Duell-Protokoll (frame["log"]) zeigen echte Ketten,
-Kosten, Ziele, Negationen, Zerstörungen und Angriffe (replay_steps), ältere die Vermutung des Trackers;
+Anfang, Schritt zurück/vor, Abspielen, Ende, die Zeitleiste unten (Klick oder Ziehen).
+Mitschnitte mit Duell-Protokoll (frame["log"]) zeigen echte Ketten, Kosten, Ziele, Negationen,
+Zerstörungen und Angriffe (replay_steps), ältere die Vermutung des Trackers;
 "Decks" schaltet auf die Deck-Ansicht; "Als HTML" exportiert das Replay als eine Datei zum Verschicken
 (replay_export, Gegnername standardmäßig ausgeblendet).
 
 Ohne Mitschnitt stehen auf jeder Hälfte das Deck des Spielers (jede Karte einmal, mit Anzahl; das Gegner-Deck kommt
-aus der Match History), an den Seiten Deck- und Extra-Deck-Stapel mit Kartenzahl. Mit ◀/▶ blättert man durch die
-Matches. Alles wird auf eine Zeichenfläche gemalt (wie card_grid) – schnell, kein Ruckeln beim Blättern.
+aus der Match History), an den Seiten Deck- und Extra-Deck-Stapel mit Kartenzahl. Mit „Älter“/„Neuer“ blättert man durch
+die Matches. Alles wird auf eine Zeichenfläche gemalt (wie card_grid) – schnell, kein Ruckeln beim Blättern.
 """
 
 import math
@@ -30,37 +31,37 @@ import card_images
 import replay_recorder as rr
 import replay_steps as rs
 from card_stats import CardInfo, MatchEntry, Replay
+from card_list import CardRow, ROW_CARD, Row
 from dark_dialog import _make_draggable
 from dark_scrollbar import DarkScrollbar
 from debug_log import dlog_changed
 from history_panel import when
 from match_history import DRAW, FINISH_SURRENDER, WIN, mode_name
-from rounded_button import RoundedButton, close_button
-from window_style import (NEUTRAL, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, font, BG, PANEL, TEXT, MUTED, GOLD, GOOD, WARN,
-                          BAD, apply_frame, no_activate, set_alpha)
+from rounded_button import RoundedButton, close_button, icon_button
+from ui_parts import ScrollFrame, add_tip
+from window_style import (BAD, BG, EDGE, GOOD, HIGHLIGHT, INK, MUTED, PANEL, RAIL, SIZE_NUM, SIZE_SMALL, SIZE_TEXT,
+                          SIZE_TITLE, TEXT, TRACK, WARN, apply_frame, font, no_activate, set_alpha)
 
 POLL_MS = 100
 OPP_HAND = 0.62          # Gegnerhand: so hoch (und breit) wie eine Karte, wie in der Factory
 CARD = (50, 73)          # Kartengröße bei 1080p (wie die Karten in Master Duel: 59 × 86 mm)
 MIN_SCALE = 0.55         # so weit werden die Karten verkleinert, wenn ein Deck viele verschiedene hat …
 MAX_SCALE = 1.6          # … und so weit vergrößert, wenn Platz ist
-FIELD = "#141e38"        # Spielfeld (Schattenarena: (20, 30, 56))
-FIELD_EDGE = "#3c508c"
-OPP_HALF = "#281622"     # Hälfte des Gegners rötlich
-ZONE, ZONE_EDGE, ZONE_TEXT = "#1a284c", "#30468a", "#8fa2dc"
-OPP_ZONE, OPP_ZONE_EDGE = "#2c1a28", "#823c50"
-CARD_BACK = "#7a4828"
-SHIELD_BG = "#101018"    # Schilder über den Karten ("AKTIVIERT", "gesetzt" …)
-ACT_GOLD, ACT_RED = "#ffd66e", "#ff5a5a"     # Aktivierung; rot: Gegner antwortet in eine Kette
-SUMMON_BLUE, LIGHT_BLUE, ADD_BLUE = "#aadcff", "#a0e6ff", "#96e1ff"   # Beschwörung, gesetzt, zur Hand hinzugefügt
-PLAQUE = "#f0c450"       # Kettenglied-Nummer auf der Karte
-RESOLVING = "#ff7a7a"    # Kettenglied, das gerade auflöst ("KETTE LÖST AUF"), Rahmen von Ziel/Negation/Zerstörung
-LP_DOWN, LP_UP = "#ff6464", "#78e68c"
+FIELD = BG
+OPP_HALF = "#2a2023"     # Hälfte des Gegners rötlich
+ZONE, ZONE_EDGE, ZONE_TEXT = "#26282c", "#3d4047", "#a6a9b0"
+OPP_ZONE, OPP_ZONE_EDGE, OPP_ZONE_TEXT = "#35272b", "#5a4147", "#c3a9ab"
+CARD_BACK, CARD_BACK_EDGE = "#7a4828", "#3a2010"
+# Schilder und Rahmen: hell = du, rot = Gegner bzw. etwas geht kaputt, gelb = Kosten
+ACT, ACT_OPP, COST = TEXT, BAD, WARN
+RESOLVING = BAD          # Kettenglied, das gerade auflöst, Rahmen von Ziel/Negation/Zerstörung
 FRAME_MS = 33            # Animation: ein Bild alle 33 ms
 LEFT_ROOM = 220          # Platz links vom Feld für Schritt-Text und Ketten-Leiste (bei 1080p)
 SPEEDS = (0.5, 1.0, 1.5, 2.0, 4.0)   # Wiedergabe-Tempo, der Knopf schaltet der Reihe nach weiter
+FIRST, BACK, NEXT, LAST = "\uE892", "\uE76B", "\uE76C", "\uE893"   # Symbole der Bedienung
+TIMELINE = 26            # Höhe der Zeitleiste
 SPEED_KEY = "REPLAY_SPEED"           # Einstellung: gemerktes Replay-Tempo
-STEP_ROW = "#463a18"     # aktuelle Zeile der Schrittliste
+STEP_ROW = HIGHLIGHT     # aktuelle Zeile der Schrittliste
 
 PILES = {
     rr.FIELD_ZONE: (("my_m", 0), ("opp_m", 6)),
@@ -121,14 +122,14 @@ def unique(cards: Sequence[str]) -> List[Tuple[str, int]]:
 
 def result_text(match: MatchEntry) -> Tuple[str, str]:
     if match.result == WIN:
-        return "SIEG", GOOD
+        return "Sieg", GOOD
     if match.result == DRAW:
-        return "REMIS", WARN
-    return "NIEDERLAGE", BAD
+        return "Remis", WARN
+    return "Niederlage", BAD
 
 
 def details(match: MatchEntry) -> str:
-    """'Zweiter · Münzwurf verloren · 9 Züge · Ranked · 08.10.2026 21:17'"""
+    """'Zweiter, Münzwurf verloren, 9 Züge, Ranked, 08.10.2026 21:17'"""
     parts = []
     if match.first is not None:
         parts.append("Erster" if match.first else "Zweiter")
@@ -140,7 +141,7 @@ def details(match: MatchEntry) -> str:
     if match.finish == FINISH_SURRENDER:
         parts.append("Aufgabe")
     parts.append(when(match.played_at))
-    return "  ·  ".join(parts)
+    return ", ".join(parts)
 
 
 def is_discard_cost(info: Optional[CardInfo]) -> bool:
@@ -415,6 +416,49 @@ class ReplayStateTracker:
         }
 
 
+class Timeline(tk.Canvas):
+    """Zeitleiste unter dem Feld: Klick oder Ziehen springt, Striche trennen die Züge."""
+
+    def __init__(self, master: tk.Misc, command: Callable[[int], None], scale: float):
+        super().__init__(master, bg=RAIL, height=int(TIMELINE * scale), highlightthickness=0, bd=0, cursor="hand2")
+        self.command, self.s = command, scale
+        self.count, self.value, self.turns = 0, 0, []
+        self.bind("<Configure>", lambda e: self._draw())
+        self.bind("<Button-1>", self._jump)
+        self.bind("<B1-Motion>", self._jump)
+
+    def load(self, frames: Sequence[dict]) -> None:
+        self.count, self.value = len(frames), 0
+        self.turns = [i for i in range(1, len(frames)) if frames[i].get("turn") != frames[i - 1].get("turn")]
+        self._draw()
+
+    def set(self, value: int) -> None:
+        if value != self.value:
+            self.value = value
+            self._draw()
+
+    def _x(self, index: int) -> float:
+        pad = 14 * self.s
+        return pad + (self.winfo_width() - 2 * pad) * index / max(1, self.count - 1)
+
+    def _draw(self) -> None:
+        self.delete("all")
+        if self.count < 2 or self.winfo_width() < 2:
+            return
+        s, y = self.s, int(self.cget("height")) // 2
+        h, x = int(2 * s), self._x(self.value)
+        self.create_rectangle(self._x(0), y - h, self._x(self.count - 1), y + h, fill=TRACK, width=0)
+        self.create_rectangle(self._x(0), y - h, x, y + h, fill=TEXT, width=0)
+        for turn in self.turns:
+            self.create_line(self._x(turn), y - int(6 * s), self._x(turn), y + int(6 * s), fill=EDGE)
+        self.create_rectangle(x - int(3 * s), y - int(8 * s), x + int(3 * s), y + int(8 * s), fill=TEXT, width=0)
+
+    def _jump(self, event) -> None:
+        if self.count > 1:
+            share = (event.x - self._x(0)) / max(1.0, self._x(self.count - 1) - self._x(0))
+            self.command(round(min(1.0, max(0.0, share)) * (self.count - 1)))
+
+
 class DuelView:
     def __init__(self, master: tk.Misc, db, matches: List[MatchEntry], index: int = 0,
                  on_close: Callable[[], None] = lambda: None, image_folder: str = card_images.FOLDER,
@@ -438,7 +482,7 @@ class DuelView:
         self.font_small = font(SIZE_SMALL, s)
         self.font_small_bold = font(SIZE_SMALL, s, bold=True)
         self.font_head = font(SIZE_TITLE, s, bold=True)
-        self.font_result = font(20, s, bold=True)
+        self.font_result = font(SIZE_NUM, s, bold=True)
         self.folder = image_folder
         self.photos: Dict[float, card_images.PhotoCache] = {}  # je Kartengröße ein Cache
         self.replay: Optional[Replay] = None
@@ -478,45 +522,61 @@ class DuelView:
     # ── Aufbau ──
     def _build(self) -> None:
         s = self.s
-        header = tk.Frame(self.win, bg=PANEL)
+        header = tk.Frame(self.win, bg=RAIL)
         header.pack(fill=tk.X)
-        tk.Label(header, text="◆ DUELL", fg=GOLD, bg=PANEL, font=self.font_head).pack(
-            side=tk.LEFT, padx=(int(12 * s), int(6 * s)), pady=int(8 * s))
-        self.title_label = tk.Label(header, text="", fg=MUTED, bg=PANEL, font=self.font)
+        tk.Label(header, text="Duell", fg=TEXT, bg=RAIL, font=self.font_head).pack(
+            side=tk.LEFT, padx=(int(14 * s), int(10 * s)), pady=int(8 * s))
+        self.title_label = tk.Label(header, text="", fg=MUTED, bg=RAIL, font=self.font_small)
         self.title_label.pack(side=tk.LEFT)
         close_button(header, self.close, s).pack(side=tk.RIGHT, padx=int(8 * s))
-        small = dict(font=self.font_small, padx=int(9 * s), pady=int(3 * s), radius=int(6 * s))
-        self.newer_btn = RoundedButton(header, text="neuer ▶", command=lambda: self.step(-1), **small)
-        self.newer_btn.pack(side=tk.RIGHT, padx=(0, int(4 * s)))
-        self.older_btn = RoundedButton(header, text="◀ älter", command=lambda: self.step(1), **small)
-        self.older_btn.pack(side=tk.RIGHT, padx=(0, int(4 * s)))
+        small = dict(font=self.font_bold, padx=int(11 * s), pady=int(4 * s))
+        gap, group = int(6 * s), int(18 * s)   # Abstand in einer Gruppe, zwischen den Gruppen
+        self.newer_btn = RoundedButton(header, text="Neuer", command=lambda: self.step(-1), role="neutral", **small)
+        self.newer_btn.pack(side=tk.RIGHT, padx=(0, gap))
+        self.older_btn = RoundedButton(header, text="Älter", command=lambda: self.step(1), role="neutral", **small)
+        self.older_btn.pack(side=tk.RIGHT, padx=(0, gap))
+        add_tip(self.newer_btn, "Das nächste Match", s)
+        add_tip(self.older_btn, "Das Match davor", s)
         # Bedienung des Replays (nur sichtbar, wenn es einen Mitschnitt gibt)
-        self.controls = tk.Frame(header, bg=PANEL)   # sitzt in der Titelleiste (eine Leiste statt zwei)
+        self.controls = tk.Frame(header, bg=RAIL)   # sitzt in der Titelleiste (eine Leiste statt zwei)
         self.ctrl_buttons = {}
-        for key, text, command in (("first", "⏮", lambda: self.manual(0, False)),
-                                   ("back", "◀", lambda: self.manual(self._neighbour(-1))),
-                                   ("play", "▶ Abspielen", self.toggle_play),
-                                   ("next", "▶", lambda: self.manual(self._neighbour(1))),
-                                   ("last", "⏭", lambda: self.manual(len(self.replay.frames) - 1, False)),
-                                   ("speed", f"{self.speed:g}×".replace(".", ","), self._cycle_speed)):
-            button = RoundedButton(self.controls, text=text, command=command, **small)
-            button.pack(side=tk.LEFT, padx=(int(8 * s) if key == "first" else 0, int(4 * s)), pady=int(4 * s))
+        for key, icon, tip, command in (
+                ("first", FIRST, "Zum Anfang (Pos1)", lambda: self.manual(0, False)),
+                ("back", BACK, "Schritt zurück (←)", lambda: self.manual(self._neighbour(-1))),
+                ("play", None, "Abspielen und anhalten (Leertaste)", self.toggle_play),
+                ("next", NEXT, "Schritt vor (→)", lambda: self.manual(self._neighbour(1))),
+                ("last", LAST, "Zum Ende (Ende)", lambda: self.manual(len(self.replay.frames) - 1, False)),
+                ("speed", None, "Tempo: Klick schaltet weiter", self._cycle_speed)):
+            if icon:
+                button = icon_button(self.controls, icon, command, s)
+            else:
+                button = RoundedButton(self.controls, text="Abspielen" if key == "play" else
+                                       f"{self.speed:g}×".replace(".", ","), command=command,
+                                       role="primary" if key == "play" else "neutral",
+                                       min_width=int((86 if key == "play" else 46) * s), **small)
+            button.pack(side=tk.LEFT, padx=(group if key == "first" else 0, gap), pady=int(4 * s))
+            add_tip(button, tip, s)
             self.ctrl_buttons[key] = button
-        self.step_label = tk.Label(self.controls, text="", fg=TEXT, bg=PANEL, font=self.font)
-        self.step_label.pack(side=tk.LEFT, padx=int(8 * s))
-        self.mode_btn = RoundedButton(self.controls, text="Decks", command=self.toggle_mode, **small)
-        self.mode_btn.pack(side=tk.RIGHT, padx=int(8 * s))
+        self.step_label = tk.Label(self.controls, text="", fg=MUTED, bg=RAIL, font=self.font_small)
+        self.mode_btn = RoundedButton(self.controls, text="Decks", command=self.toggle_mode, role="neutral", **small)
+        self.mode_btn.pack(side=tk.RIGHT, padx=(0, group))
         self.hide_opponent = True
-        self.export_btn = RoundedButton(self.controls, text="Als HTML", command=self.export_html, **small)
-        self.export_btn.pack(side=tk.RIGHT)
-        self.hide_btn = RoundedButton(self.controls, text="Gegnername: aus", command=self.toggle_hide, **small)
-        self.hide_btn.pack(side=tk.RIGHT, padx=(0, int(4 * s)))
+        self.export_btn = RoundedButton(self.controls, text="Als HTML", command=self.export_html, role="neutral",
+                                        **small)
+        self.export_btn.pack(side=tk.RIGHT, padx=(0, gap))
+        add_tip(self.export_btn, "Replay als Datei zum Verschicken in „Downloads“ speichern", s)
+        self.hide_btn = RoundedButton(self.controls, text="Gegnername: aus", command=self.toggle_hide, role="neutral",
+                                      **small)
+        self.hide_btn.pack(side=tk.RIGHT, padx=(0, gap))
+        add_tip(self.hide_btn, "Name des Gegners in der HTML-Datei", s)
+        self.step_label.pack(side=tk.LEFT, padx=int(8 * s))   # zuletzt: langer Text drückt keine Knöpfe weg
+        self.timeline = Timeline(self.win, lambda n: self.manual(n, False), s)
         self.body = tk.Frame(self.win, bg=BG)
         self.body.pack(fill=tk.BOTH, expand=True)
         self.side_w = int(260 * s) if self.want_replay else 0
-        self.side = tk.Frame(self.body, bg=PANEL, width=self.side_w)   # Schrittliste (wie die Factory)
-        self.steplist = tk.Canvas(self.side, bg=PANEL, highlightthickness=0, bd=0)
-        self.step_scroll = DarkScrollbar(self.side, command=self.steplist.yview, bg=PANEL, scale=s)
+        self.side = tk.Frame(self.body, bg=RAIL, width=self.side_w)   # Schrittliste (wie die Factory)
+        self.steplist = tk.Canvas(self.side, bg=RAIL, highlightthickness=0, bd=0)
+        self.step_scroll = DarkScrollbar(self.side, command=self.steplist.yview, bg=RAIL, scale=s)
         self.steplist.config(yscrollcommand=self.step_scroll.set)
         if self.want_replay:
             self.side.pack(side=tk.RIGHT, fill=tk.Y)
@@ -533,7 +593,7 @@ class DuelView:
         screen_w, screen_h = self.master.winfo_screenwidth(), self.master.winfo_screenheight()
         h = screen_h - 80
         # Zeichenfläche ohne Kopfzeile, Replay-Bedienung und Schrittliste
-        h_canvas, w_max = h - int(44 * s), screen_w - 40 - self.side_w
+        h_canvas, w_max = h - int((44 + (TIMELINE if self.want_replay else 0)) * s), screen_w - 40 - self.side_w
         left = self._field_fit(w_max, h_canvas)[4]
         w = min(w_max, int(LEFT_ROOM * s) + w_max - left)   # links Platz für Text, das Feld nutzt den Rest
         self.size = (w, h_canvas)
@@ -568,13 +628,16 @@ class DuelView:
             self.tracker = ReplayStateTracker(self.replay.frames, db=self.db, passcode_func=self.passcode,
                                           my_id=self.replay.my_id)
             self.controls.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            self.timeline.load(self.replay.frames)
+            self.timeline.pack(side=tk.BOTTOM, fill=tk.X, before=self.body)
         else:
             self.tracker = None
             self.controls.pack_forget()
-        self.title_label.config(text=f"{match.deck_name or match.md_deck or 'Unbekanntes Deck'}  vs  "
-                                     f"{match.opp_name or 'unbekannt'}  ·  {index + 1} / {len(self.matches)}")
-        self.older_btn.config(bg=NEUTRAL if index + 1 < len(self.matches) else "#2a2a2a")
-        self.newer_btn.config(bg=NEUTRAL if index > 0 else "#2a2a2a")
+            self.timeline.pack_forget()
+        self.title_label.config(text=f"{match.deck_name or match.md_deck or 'Unbekanntes Deck'} gegen "
+                                     f"{match.opp_name or 'unbekannt'}, {index + 1} / {len(self.matches)}")
+        self.older_btn.config(state="normal" if index + 1 < len(self.matches) else "disabled")
+        self.newer_btn.config(state="normal" if index > 0 else "disabled")
         ids = set(ydk_parts(match.deck_code)[0] + ydk_parts(match.deck_code)[1] + ydk_parts(match.opp_code)[0]
                   + ydk_parts(match.opp_code)[1])
         if self.replay:
@@ -700,7 +763,8 @@ class DuelView:
         self.ctrl_buttons["speed"].config(text=f"{new:g}×".replace(".", ","))
 
     def _build_steplist(self) -> None:
-        """Schrittliste rechts: nur Schritte mit sichtbarer Änderung, Zug/Phase klein beim Wechsel, je Zeile der Schritt-Text."""
+        """Schrittliste rechts: nur Schritte mit sichtbarer Änderung, Zug/Phase klein beim Wechsel. Der Strich links
+        zeigt, wer es war (rot = Gegner)."""
         c, s = self.steplist, self.s
         c.delete("all")
         self._rows: List[Tuple[int, int, int]] = []   # (Frame, oberer, unterer Rand)
@@ -714,16 +778,19 @@ class DuelView:
             if not step.text:   # auch gleitende Schritte ohne Text (Beschwörung steht schon im Protokoll)
                 continue
             frame = self.replay.frames[n]
-            when_ = "  ·  ".join(x for x in (frame.get("turn"), frame.get("phase")) if x)
+            when_ = ", ".join(x for x in (frame.get("turn"), frame.get("phase")) if x)
             top = y + int(3 * s)
             if when_ != last_when:   # Zug/Phase nur beim Wechsel
-                top = c.bbox(c.create_text(pad, top, text=when_, anchor="nw", fill=MUTED, font=self.font_small))[3]
+                label = c.create_text(pad, top + int(6 * s), text=when_, anchor="nw", fill=MUTED, font=self.font_small)
+                y = c.bbox(label)[3] + int(2 * s)
+                top = y + int(4 * s)
                 last_when = when_
             opp = step.focus is not None and step.focus.team != self.replay.my_id
-            body = c.create_text(pad, top, text=step.text, anchor="nw", width=width - 2 * pad,
-                                 fill="#dc96a0" if opp else TEXT, font=self.font_small_bold)
+            body = c.create_text(pad + int(10 * s), top, text=step.text, anchor="nw",
+                                 width=width - 2 * pad - int(10 * s), fill=TEXT, font=self.font_small)
             bottom = c.bbox(body)[3] + int(4 * s)
-            bg = c.create_rectangle(0, y, width, bottom, fill=PANEL, outline="")
+            c.create_rectangle(pad, top, pad + int(3 * s), bottom - int(4 * s), fill=BAD if opp else EDGE, width=0)
+            bg = c.create_rectangle(0, y, width, bottom, fill=RAIL, outline="")
             c.tag_lower(bg)
             self._rows.append((n, y, bottom))
             self._row_bg[n] = bg
@@ -752,7 +819,7 @@ class DuelView:
             return
         c = self.steplist
         if self._marked in self._row_bg:
-            c.itemconfigure(self._row_bg[self._marked], fill=PANEL)
+            c.itemconfigure(self._row_bg[self._marked], fill=RAIL)
         self._marked = key
         if row is None:
             return
@@ -773,7 +840,7 @@ class DuelView:
         self.mode = "replay"
         self.playing = True
         self._next_at = 0.0
-        self.ctrl_buttons["play"].config(text="⏸ Pause")
+        self.ctrl_buttons["play"].config(text="Pause")
         self.draw()
         self._ensure_job()
 
@@ -838,7 +905,7 @@ class DuelView:
         self._cancel_job()
         self._finish_anim(draw)
         if "play" in getattr(self, "ctrl_buttons", {}):
-            self.ctrl_buttons["play"].config(text="▶ Abspielen")
+            self.ctrl_buttons["play"].config(text="Abspielen")
 
     def toggle_hide(self) -> None:
         self.hide_opponent = not self.hide_opponent
@@ -905,20 +972,19 @@ class DuelView:
         w, h = self.size
         m = int(8 * s)
         band = int(78 * s)
-        c.create_rectangle(m, m, w - m, h - m, fill=FIELD, outline=FIELD_EDGE)
         half = (h - 2 * m - band) // 2
         opp_box = (m + int(6 * s), m + int(6 * s), w - m - int(6 * s), m + half)
         my_box = (m + int(6 * s), m + half + band, w - m - int(6 * s), h - m - int(6 * s))
         c.create_rectangle(*opp_box, fill=OPP_HALF, outline="")
         match = self.match
         mine, theirs = ydk_parts(match.deck_code), ydk_parts(match.opp_code)
-        self._half(opp_box, theirs, opp=True, label=match.opp_name or "Gegner")
-        self._half(my_box, mine, opp=False, label=match.deck_name or match.md_deck or "Du")
+        self._half(opp_box, theirs, opp=True, label=match.opp_name or "")
+        self._half(my_box, mine, opp=False, label=match.deck_name or match.md_deck or "")
         # Mitte: Ergebnis wie am Ende eines Duells
         text, color = result_text(match)
         mid = m + half + band // 2
         c.create_text(w // 2, mid - int(12 * s), text=text, fill=color, font=self.font_result)
-        c.create_text(w // 2, mid + int(16 * s), text=details(match), fill=TEXT, font=self.font)
+        c.create_text(w // 2, mid + int(16 * s), text=details(match), fill=MUTED, font=self.font)
 
     def _half(self, box, deck: Tuple[List[str], List[str]], opp: bool, label: str) -> None:
         """Eine Hälfte: Stapel an den Seiten (wie in der Arena), dazwischen das Deck als Kartenraster."""
@@ -926,9 +992,8 @@ class DuelView:
         x0, y0, x1, y1 = box
         main, extra = deck
         pile_w = int(CARD[0] * s * 1.25)
-        title_color = "#dc96a0" if opp else "#96beff"
-        c.create_text(x0 + int(8 * s), y0 + int(6 * s), text=("GEGNER · " if opp else "DU · ") + label,
-                      fill=title_color, font=self.font_small_bold, anchor="nw")
+        c.create_text(x0 + int(8 * s), y0 + int(6 * s),
+                      text=("Gegner" if opp else "Du") + (f": {label}" if label else ""), fill=BAD if opp else TEXT, font=self.font_small_bold, anchor="nw")
         # Stapel: Gegner Deck links / Extra rechts, du Extra links / Deck rechts (wie in Master Duel)
         left, right = (("Deck", len(main)), ("Extra Deck", len(extra))) if opp else \
             (("Extra Deck", len(extra)), ("Deck", len(main)))
@@ -950,9 +1015,10 @@ class DuelView:
         c.create_rectangle(x, y, x + w, y + h, fill=zone, outline=edge)
         if count:
             pad = int(5 * s)
-            c.create_rectangle(x + pad, y + pad, x + w - pad, y + h - pad, fill=CARD_BACK, outline="#3a2010")
+            c.create_rectangle(x + pad, y + pad, x + w - pad, y + h - pad, fill=CARD_BACK, outline=CARD_BACK_EDGE)
             c.create_text(x + w // 2, y + h // 2, text=str(count), fill=TEXT, font=self.font_head)
-        c.create_text(x + w // 2, y + h + int(4 * s), text=name, fill=ZONE_TEXT, font=self.font_small, anchor="n")
+        c.create_text(x + w // 2, y + h + int(4 * s), text=name, fill=OPP_ZONE_TEXT if opp else ZONE_TEXT,
+                      font=self.font_small, anchor="n")
 
     def _fit(self, grid, rows_needed) -> Tuple[float, int]:
         """Größte Kartengröße (Faktor), bei der alle Karten in die Fläche passen; (Faktor, Spalten)."""
@@ -998,9 +1064,9 @@ class DuelView:
             c.create_text(x + w // 2, y + h // 2, text=self.names.get(cid, cid), fill=TEXT, font=self.font_small,
                           width=w - int(6 * s), justify=tk.CENTER, tags=(tag,))
         if count > 1:
-            bw, bh = int(20 * s), int(14 * s)
-            c.create_rectangle(x + w - bw, y + h - bh, x + w, y + h, fill="#101018", outline=GOLD, tags=(tag,))
-            c.create_text(x + w - bw // 2, y + h - bh // 2, text=f"{count}×", fill=GOLD, font=self.font_small_bold,
+            bw, bh = int(22 * s), int(16 * s)
+            c.create_rectangle(x + w - bw, y + h - bh, x + w, y + h, fill=INK, width=0, tags=(tag,))
+            c.create_text(x + w - bw // 2, y + h - bh // 2, text=f"{count}×", fill=TEXT, font=self.font_small_bold,
                           tags=(tag,))
         c.tag_bind(tag, "<Enter>", lambda e, cid=cid, x=x, y=y, h=h: self._tip(cid, count, x, y, h))
         c.tag_bind(tag, "<Leave>", lambda e: self._untip())
@@ -1019,7 +1085,7 @@ class DuelView:
         self._tip_key = key
         text = self.names.get(cid, cid) if plain else f"{count}× {self.names.get(cid, cid)}"
         # state="disabled": der Hinweis wird nie "current item" – sonst Enter/Leave-Endlosschleife unter dem Zeiger
-        label = c.create_text(x, y + h + int(6 * s), text=text, fill=TEXT, font=self.font, anchor="nw",
+        label = c.create_text(x, y + h + int(6 * s), text=text, fill=INK, font=self.font_small, anchor="nw",
                               tags=("tip",), state="disabled")
         x0, y0, x1, y1 = c.bbox(label)
         if y1 + int(4 * s) > self.size[1]:  # unten kein Platz: über die Karte
@@ -1029,7 +1095,7 @@ class DuelView:
             c.move(label, self.size[0] - int(10 * s) - x1, 0)
             x0, y0, x1, y1 = c.bbox(label)
         pad = int(4 * s)
-        c.tag_lower(c.create_rectangle(x0 - pad, y0 - pad, x1 + pad, y1 + pad, fill=PANEL, outline=GOLD,
+        c.tag_lower(c.create_rectangle(x0 - pad, y0 - pad, x1 + pad, y1 + pad, fill=TEXT, width=0,
                                        tags=("tip",), state="disabled"), label)
 
     # ── Replay: Spielfeld wie in der Schattenarena ──
@@ -1080,9 +1146,7 @@ class DuelView:
         """Spielfeld, Zonen und Beschriftung – ändern sich von Schritt zu Schritt nicht und werden einmal gemalt."""
         c, s = self.canvas, self.s
         c.delete("all")
-        w, h = self.size
         cw, ch, cols, rows = self._geometry()
-        c.create_rectangle(int(4 * s), int(4 * s), w - int(4 * s), h - int(4 * s), fill=FIELD, outline=FIELD_EDGE)
         c.create_rectangle(cols[0] - int(4 * s), rows["opp_hand"] - int(4 * s), cols[6] + cw + int(4 * s),
                            rows["emz"] - int(3 * s), fill=OPP_HALF, outline="")
         me, other = self.replay.my_id, 1 - self.replay.my_id
@@ -1093,8 +1157,8 @@ class DuelView:
             x, y = cols[col], rows[row]
             c.create_rectangle(x, y, x + cw, y + ch, fill=OPP_ZONE if opp else ZONE,
                                outline=OPP_ZONE_EDGE if opp else ZONE_EDGE)
-            c.create_text(x + cw // 2, y + ch // 2, text=text, fill=ZONE_TEXT, font=self.font_small, width=cw - 4,
-                          justify=tk.CENTER)
+            c.create_text(x + cw // 2, y + ch // 2, text=text, fill=OPP_ZONE_TEXT if opp else ZONE_TEXT,
+                          font=self.font_small, width=cw - 4, justify=tk.CENTER)
             # Klick-Bereiche für leeren Friedhof / Verbannt binden
             if (row, col) in piles:
                 key, team = piles[(row, col)]
@@ -1215,16 +1279,17 @@ class DuelView:
         frame, state = self.replay.frames[n], self.tracker.get(n)
         text = f"Schritt {n + 1} / {len(self.replay.frames)}"
         if frame.get("turn"):
-            text += f"  ·  {frame.get('turn')}"
+            text += f", {frame.get('turn')}"
         if frame.get("phase"):
-            text += f"  ·  {frame.get('phase')}"
+            text += f", {frame.get('phase')}"
         step = self.steps[n] if n < len(self.steps) else None
         act_card = state["activating"]
         if step is not None and step.chain is not None:   # echtes Protokoll: keine Vermutung des Trackers
             act_card = {"card": step.focus.card} if step.kind == "aktiviert" and step.focus is not None else None
         if act_card is not None:
-            text += f"  ·  ⚡ {self.names.get(self.passcode(act_card['card'])) or 'Karte #' + str(act_card['card'])}"
+            text += f": {self.names.get(self.passcode(act_card['card'])) or 'Karte #' + str(act_card['card'])}"
         self.step_label.config(text=text)
+        self.timeline.set(n)
 
     def _draw_frame(self, n: int, prev: Optional[int] = None, p: float = 1.0, bind: bool = True) -> None:
         """Schritt n malen; mit prev gleiten die Karten, die sich bewegt haben, dorthin (p = Fortschritt 0…1)."""
@@ -1264,7 +1329,7 @@ class DuelView:
             self._board_card(x, y, w, h, card, it.mine, stats=it.group == "board", hand=it.group == "hand",
                              pile_tag=f"{tag}_{card['team']}" if tag else None, bind=bind, squeeze=squeeze, face=face)
             if it.group == "board" and it.mine and not it.card["face"] and face is None:
-                self._shield(x + cw // 2, y + ch - int(10 * s), "gesetzt", LIGHT_BLUE, small=True)
+                self._shield(x + cw // 2, y + ch - int(10 * s), "Gesetzt", MUTED, small=True)
 
         focus = {m.focus.uid for m in step.marks} | {step.focus.uid} if step is not None and step.focus else set()
         for stack in stacks.values():  # Stapel: oberste Karte, die nicht gerade unterwegs ist, mit Anzahl
@@ -1312,12 +1377,12 @@ class DuelView:
     def _shield(self, cx: int, cy: int, text: str, color: str, alpha: float = 1.0, small: bool = False) -> None:
         """Schild mit Text (Hintergrund-Mischung statt Alpha: das Canvas kennt keine Durchsichtigkeit)."""
         c, s = self.canvas, self.s
-        label = c.create_text(cx, cy, text=text, fill=rs.blend(color, SHIELD_BG, alpha),
-                              font=self.font_small_bold if small else self.font_bold)
+        label = c.create_text(cx, cy, text=text, fill=rs.blend(INK, FIELD, alpha),
+                              font=self.font_small if small else self.font_bold)
         x0, y0, x1, y1 = c.bbox(label)
-        pad = int(3 * s)
-        c.tag_lower(c.create_rectangle(x0 - pad, y0 - pad // 2, x1 + pad, y1 + pad // 2, fill=SHIELD_BG,
-                                       outline=rs.blend(color, SHIELD_BG, alpha * 0.7)), label)
+        pad = int((3 if small else 7) * s)
+        c.tag_lower(c.create_rectangle(x0 - pad, y0 - pad // 3, x1 + pad, y1 + pad // 3,
+                                       fill=rs.blend(color, FIELD, alpha), width=0), label)
 
     def _draw_effects(self, step: rs.Step, p: float, state: dict, frame: dict, items: dict, old: dict, where,
                       cw: int, ch: int, cols, rows) -> None:
@@ -1337,13 +1402,13 @@ class DuelView:
             self._draw_activation(spot, p, step.label, red, f.card, cw, ch,
                                   (90 if f.team == self.replay.my_id else 270) if defense else 0)
         elif spot is not None and step.kind == "beschworen":
-            self._shield(spot[0] + cw // 2, max(int(12 * s), spot[1] - int(10 * s)), step.label, SUMMON_BLUE,
-                         min(1.0, p * 4))
-        elif spot is not None and step.kind == "kette":   # das Glied löst auf (rot, wie "KETTE LÖST AUF" der Factory)
+            self._shield(spot[0] + cw // 2, max(int(12 * s), spot[1]), step.label,
+                         ACT if f.team == self.replay.my_id else ACT_OPP, min(1.0, p * 4))
+        elif spot is not None and step.kind == "kette":   # das Glied löst auf (rot wie in der Factory)
             a = min(1.0, p * 4)
             self.canvas.create_rectangle(spot[0], spot[1], spot[0] + cw, spot[1] + ch, width=max(2, int(3 * s)),
                                          outline=rs.blend(RESOLVING, FIELD, a))
-            self._shield(spot[0] + cw // 2, max(int(12 * s), spot[1] - int(10 * s)), step.label, RESOLVING, a)
+            self._shield(spot[0] + cw // 2, max(int(12 * s), spot[1]), step.label, RESOLVING, a)
         elif f is not None and step.kind == "hand" and frame.get("phase") != "Draw" and f.card and \
                 self.passcode(f.card) in self.names:
             a = math.sin(math.pi * p)
@@ -1356,17 +1421,17 @@ class DuelView:
                     self.canvas.create_image(cx, cy, image=image)
                 else:
                     self.canvas.create_rectangle(cx - bw // 2, cy - bh // 2, cx + bw // 2, cy + bh // 2,
-                                                 fill=CARD_BACK, outline="#3a2010")
+                                                 fill=CARD_BACK, outline=CARD_BACK_EDGE)
                 self.canvas.create_rectangle(cx - bw // 2, cy - bh // 2, cx + bw // 2, cy + bh // 2,
-                                             outline=rs.blend(ADD_BLUE, FIELD, a), width=int(2 * s))
-                self._shield(cx, cy + bh // 2 + int(14 * s), "ZUR HAND HINZUGEFÜGT", ADD_BLUE, a)
+                                             outline=rs.blend(ACT, FIELD, a), width=int(2 * s))
+                self._shield(cx, cy + bh // 2 + int(14 * s), "Zur Hand hinzugefügt", ACT, a)
         self._draw_marks(step, p, items, old, where, cw, ch)
         for team, delta in step.lp.items():  # LP-Änderung schwebt neben der Anzeige
             mine = team == self.replay.my_id
             y = rows["my_hand" if mine else "opp_hand"] + (ch if mine else int(ch * OPP_HAND)) // 2 + int(10 * s)
             self.canvas.create_text(cols[0] + int(95 * s), y - int(24 * s) * rs.ease(p),
                                     text=f"{'−' if delta < 0 else '+'}{abs(delta)}", anchor="w",
-                                    fill=rs.blend(LP_DOWN if delta < 0 else LP_UP, FIELD, min(1.0, (1 - p) * 3)),
+                                    fill=rs.blend(BAD if delta < 0 else GOOD, FIELD, min(1.0, (1 - p) * 3)),
                                     font=self.font_head)
 
     @staticmethod
@@ -1379,7 +1444,7 @@ class DuelView:
         return (old[move.uid].x, old[move.uid].y) if move.uid in old else None
 
     def _draw_marks(self, step: rs.Step, p: float, items: dict, old: dict, where, cw: int, ch: int) -> None:
-        """Ereignisse aus dem Protokoll auf den Karten: KOSTEN (gold), ZIEL (Fadenkreuz), NEGIERT, ZERSTÖRT, ANGRIFF."""
+        """Ereignisse aus dem Protokoll auf den Karten: KOSTEN (gelb), ZIEL (Fadenkreuz), NEGIERT, ZERSTÖRT, ANGRIFF."""
         c, s = self.canvas, self.s
         a = min(1.0, p * 4)
         for mark in step.marks:
@@ -1388,7 +1453,7 @@ class DuelView:
                 continue
             x, y = spot
             cx, cy = x + cw // 2, y + ch // 2
-            color = ACT_GOLD if mark.kind == "kosten" else ACT_RED
+            color = COST if mark.kind == "kosten" else ACT_OPP
             tone, width = rs.blend(color, FIELD, a), max(2, int(3 * s))
             if mark.kind in ("ziel", "negiert", "zerstoert"):
                 c.create_rectangle(x, y, x + cw, y + ch, outline=tone, width=width)
@@ -1408,14 +1473,15 @@ class DuelView:
                     c.create_line(cx, cy, round(cx + (tx - cx) * q), round(cy + (ty - cy) * q), fill=tone,
                                   width=max(3, int(4 * s)), arrow=tk.LAST, arrowshape=(16, 20, 6))
                     c.create_rectangle(target[0], target[1], target[0] + cw, target[1] + ch, outline=tone, width=width)
-            self._shield(cx, max(int(12 * s), y - int(10 * s)), rs.LOG_LABELS[mark.kind], color, a)
+            self._shield(cx, max(int(12 * s), y), rs.LOG_LABELS[mark.kind], color, a)
 
     def _draw_activation(self, spot: Tuple[int, int], p: float, label: str, red: bool, card_id: int, cw: int,
                          ch: int, angle: int = 0) -> None:
-        """Aktivierung: Karte hebt sich vergrößert an, goldener Rahmen pulsiert, eine Lichtwelle breitet sich aus.
+        """Aktivierung: Karte hebt sich vergrößert an, heller Rahmen (rot: Antwort des Gegners) pulsiert,
+        eine Lichtwelle breitet sich aus.
         angle: Drehung des Bildes (Verteidiger bleiben quer)."""
         c, s = self.canvas, self.s
-        color = ACT_RED if red else ACT_GOLD
+        color = ACT_OPP if red else ACT
         lift = math.sin(math.pi * min(1.0, p * 1.15))
         grow = 1 + 0.35 * round(lift * 4) / 4  # nur 5 feste Stufen: die vergrößerten Bilder bleiben im Cache
         iw, ih = int(cw * grow), int(ch * grow)
@@ -1441,25 +1507,25 @@ class DuelView:
                 c.create_text(cx, cy, text=self.names.get(passcode, ""), fill=TEXT, font=self.font_small,
                               width=bw - 4, justify=tk.CENTER)
         c.create_rectangle(cx - bw // 2, cy - bh // 2, cx + bw // 2, cy + bh // 2, outline=color, width=int(2 * s))
-        self._shield(cx, cy - bh // 2 - int(14 * s), label, color, min(1.0, 0.1 + lift))
+        self._shield(cx, cy - bh // 2, label, color, min(1.0, 0.1 + lift))
 
     def _side_box(self, cols) -> Tuple[int, int]:
         """Linker Rand neben dem Feld (Kette, Schritt-Text): (x, Breite)."""
         return int(12 * self.s), max(int(120 * self.s), min(int(220 * self.s), cols[0] - int(24 * self.s)))
 
     def _draw_step_box(self, step: rs.Step, cols, rows, ch: int) -> None:
-        """Schritt-Text als Kasten links auf Höhe der Gegner-Monster (gold, bei Aktionen des Gegners rötlich)."""
+        """Schritt-Text als Kasten links auf Höhe der Gegner-Monster (Strich links rot = Aktion des Gegners)."""
         if not step.text:
             return
         c, s = self.canvas, self.s
         opp = step.focus is not None and step.focus.team != self.replay.my_id
         x, width = self._side_box(cols)
         label = c.create_text(x + int(10 * s), rows["opp_m"] + ch // 2, text=step.text, anchor="w", font=self.font_bold,
-                              fill="#ff8c8c" if opp else "#ffecbe", width=width - int(20 * s))
+                              fill=TEXT, width=width - int(20 * s))
         x0, y0, x1, y1 = c.bbox(label)
         pad = int(6 * s)
-        c.tag_lower(c.create_rectangle(x, y0 - pad, max(x1 + pad, x + width // 2), y1 + pad, fill="#10121e",
-                                       outline="#a03c3c" if opp else "#78643c"), label)
+        c.tag_lower(c.create_rectangle(x, y0 - pad, max(x1 + pad, x + width // 2), y1 + pad, fill=RAIL, width=0), label)
+        c.create_rectangle(x, y0 - pad, x + int(3 * s), y1 + pad, fill=BAD if opp else EDGE, width=0)
 
     def _draw_chain(self, chain: List[dict], resolving: int, items: dict, where, cw: int, cols, rows) -> None:
         """Kette wie in Master Duel: Nummer auf jeder Kettenkarte, links die Ketten-Leiste (oberstes Glied oben).
@@ -1476,21 +1542,22 @@ class DuelView:
                 continue
             x, y = where(uid)
             cx, cy = x + r // 2 + 4, y + r // 2 + 4
-            c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=RESOLVING if link["cl"] == resolving else PLAQUE,
-                          outline="#28140a", width=2)
-            c.create_text(cx, cy, text=str(link["cl"]), fill="#140e06", font=self.font_small_bold)
+            c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=RESOLVING if link["cl"] == resolving else TEXT,
+                          outline=INK, width=2)
+            c.create_text(cx, cy, text=str(link["cl"]), fill=INK, font=self.font_small_bold)
         x, width = self._side_box(cols)
         top, row = rows["emz"], int(22 * s)
-        c.create_rectangle(x, top, x + width, top + int(26 * s) + row * len(chain), fill="#0e101c", outline="#96783c")
-        c.create_text(x + int(8 * s), top + int(6 * s), text=f"KETTE ({len(chain)})", fill=GOLD,
+        c.create_rectangle(x, top, x + width, top + int(26 * s) + row * len(chain), fill=RAIL, width=0)
+        c.create_text(x + int(8 * s), top + int(6 * s), fill=MUTED,
+                      text=f"Kette, {len(chain)} {'Glied' if len(chain) == 1 else 'Glieder'}",
                       font=self.font_small_bold, anchor="nw")
         for k, link in enumerate(reversed(chain)):
             y = top + int(22 * s) + k * row
             hot = link["cl"] == resolving
             c.create_rectangle(x + int(4 * s), y, x + width - int(4 * s), y + row - 2,
-                               fill="#5a2020" if hot else "#20243a", outline=RESOLVING if hot else "")
+                               fill=HIGHLIGHT if hot else PANEL, outline=RESOLVING if hot else "")
             c.create_text(x + int(14 * s), y + row // 2 - 1, text=str(link["cl"]),
-                          fill=RESOLVING if hot else "#ffc85a", font=self.font_small_bold)
+                          fill=RESOLVING if hot else TEXT, font=self.font_small_bold)
             name = self.names.get(self.passcode(link["card"])) or "Karte"
             room = int((width - int(36 * s)) / (5.5 * s))
             c.create_text(x + int(26 * s), y + row // 2 - 1, anchor="w", font=self.font_small, fill=TEXT,
@@ -1503,7 +1570,7 @@ class DuelView:
             mine = team == self.replay.my_id
             for key, (prefix, title, own, noun) in PILE_KINDS.items():
                 tag = f"{prefix}_{team}"
-                text = f"{own if mine else 'Gegner-'}{noun}: {len(state[key][team])} Karte(n) – Klick für Details"
+                text = f"{own if mine else 'Gegner-'}{noun}: {len(state[key][team])} Karte(n), Klick zeigt sie"
                 c.tag_bind(tag, "<Button-1>", lambda e, k=key, t=team: self._open_pile(k, t))
                 c.tag_bind(tag, "<Enter>", lambda e, text=text: self._tip_text(text))
                 c.tag_bind(tag, "<Leave>", lambda e: self._untip())
@@ -1514,7 +1581,7 @@ class DuelView:
         names = replay.names if len(replay.names) == 2 else ["", ""]
         lp = frame.get("lp", {})
         me, opp = replay.my_id, 1 - replay.my_id
-        for team, row, color in ((opp, "opp_hand", "#dc96a0"), (me, "my_hand", "#96beff")):
+        for team, row, color in ((opp, "opp_hand", BAD), (me, "my_hand", MUTED)):
             x, y = cols[0], rows[row] + (ch if row == "my_hand" else int(ch * OPP_HAND)) // 2
             c.create_text(x, y - int(10 * s), text=names[team] if team < len(names) else "", fill=color,
                           font=self.font_small_bold, anchor="w")
@@ -1523,8 +1590,8 @@ class DuelView:
         if frame.get("turn") or frame.get("phase"):  # wie der Phasen-Knopf in Master Duel
             x, y = cols[3] + cw // 2, rows["emz"] + ch // 2
             r = int(min(cw, ch) * 0.48)
-            c.create_oval(x - r, y - r, x + r, y + r, fill="#8a1c1c", outline=GOLD, width=2)
-            c.create_text(x, y - int(8 * s), text=frame.get("turn") or "", fill=TEXT, font=self.font_small)
+            c.create_oval(x - r, y - r, x + r, y + r, fill=RAIL, outline=EDGE, width=1)
+            c.create_text(x, y - int(8 * s), text=frame.get("turn") or "", fill=MUTED, font=self.font_small)
             c.create_text(x, y + int(8 * s), text=frame.get("phase") or "", fill=TEXT, font=self.font_small_bold)
 
     def _board_card(self, x: int, y: int, w: int, h: int, card: dict, mine: bool, stats: bool = False,
@@ -1546,7 +1613,7 @@ class DuelView:
         else:
             bw, bh = (ih, iw) if defense else (iw, ih)
             c.create_rectangle(cx - bw // 2, cy - bh // 2, cx + bw // 2, cy + bh // 2, fill=CARD_BACK,
-                               outline="#3a2010")
+                               outline=CARD_BACK_EDGE)
             if shown:
                 c.create_text(cx, cy, text=self.names.get(shown, ""), fill=TEXT, font=self.font_small,
                               width=bw - 4, justify=tk.CENTER)
@@ -1559,18 +1626,20 @@ class DuelView:
             c.tag_bind(tag, "<Leave>", lambda e: self._untip())
         if stats and card["face"] and card["zone"] in (*rr.MONSTER_ZONES, *rr.EXTRA_MONSTER_ZONES) \
                 and card["atk"] >= 0 and face is None:
-            c.create_text(cx, y + h - int(2 * s), text=f"{card['atk']} / {card['def']}", fill=GOLD,
-                          font=self.font_small_bold, anchor="s")
+            label = c.create_text(cx, y + h - int(2 * s), text=f"{card['atk']} / {card['def']}", fill=TEXT,
+                                  font=self.font_small_bold, anchor="s")
+            x0, y0, x1, y1 = c.bbox(label)
+            c.tag_lower(c.create_rectangle(x0 - int(4 * s), y0, x1 + int(4 * s), y1, fill=INK, width=0), label)
 
     def _tip_text(self, text: str) -> None:
         """Einfacher Text-Hinweis (z. B. für Friedhof / Verbannt)."""
         c, s = self.canvas, self.s
         c.delete("tip")
         label = c.create_text(self.size[0] // 2, self.size[1] - int(20 * s), text=text,
-                              fill=GOLD, font=self.font_bold, anchor="s", tags=("tip",), state="disabled")
+                              fill=INK, font=self.font_small, anchor="s", tags=("tip",), state="disabled")
         x0, y0, x1, y1 = c.bbox(label)
         pad = int(4 * s)
-        c.tag_lower(c.create_rectangle(x0 - pad, y0 - pad, x1 + pad, y1 + pad, fill=PANEL, outline=GOLD,
+        c.tag_lower(c.create_rectangle(x0 - pad, y0 - pad, x1 + pad, y1 + pad, fill=TEXT, width=0,
                                        tags=("tip",), state="disabled"), label)
 
     def _close_inspector(self) -> None:
@@ -1589,93 +1658,36 @@ class DuelView:
         team_name = (replay.names[team] if team < len(replay.names) and replay.names[team]
                      else ("Du" if is_mine else "Gegner"))
 
-        win = tk.Toplevel(self.win, bg="#101018")
+        win = tk.Toplevel(self.win, bg=BG)
         win.overrideredirect(True)
         win.wm_attributes("-topmost", True)
         self._pile_inspector = win
 
-        w = min(int(460 * s), self.size[0] - int(40 * s))
+        w = min(int(420 * s), self.size[0] - int(40 * s))
         h = min(int(520 * s), self.size[1] - int(20 * s))
         rx = max(0, self.win.winfo_rootx() + (self.win.winfo_width() - w) // 2)
         ry = max(0, self.win.winfo_rooty() + (self.win.winfo_height() - h) // 2)
         win.geometry(f"{w}x{h}+{rx}+{ry}")
 
-        header = tk.Frame(win, bg=PANEL, padx=int(10 * s), pady=int(6 * s))
-        header.pack(fill=tk.X)
+        header = tk.Frame(win, bg=BG)
+        header.pack(fill=tk.X, padx=(int(15 * s), int(8 * s)), pady=int(8 * s))
         _make_draggable(win, header)
-        tk.Label(header, text=f"◆ {title.upper()} ({len(card_list)})  ·  {team_name}",
-                 fg=GOLD, bg=PANEL, font=self.font_head).pack(side=tk.LEFT)
+        tk.Label(header, text=title, fg=TEXT, bg=BG, font=self.font_head, padx=0).pack(side=tk.LEFT)
+        count = f"{len(card_list)} {'Karte' if len(card_list) == 1 else 'Karten'}"
+        tk.Label(header, text=f"{team_name}, {count}, die letzte oben", fg=MUTED, bg=BG, font=self.font_small).pack(
+            side=tk.LEFT, padx=int(8 * s))
         close_button(header, self._close_inspector, s).pack(side=tk.RIGHT)
 
-        body = tk.Frame(win, bg=FIELD)
-        body.pack(fill=tk.BOTH, expand=True, padx=int(6 * s), pady=int(6 * s))
-
         if not card_list:
-            tk.Label(body, text=f"Keine Karten im {title}.", fg=MUTED, bg=FIELD,
-                     font=self.font).pack(expand=True)
-        else:
-            canvas = tk.Canvas(body, bg=FIELD, highlightthickness=0, bd=0)
-            scroll = DarkScrollbar(body, command=canvas.yview, bg=FIELD, scale=s)
-            canvas.config(yscrollcommand=scroll.set)
-            scroll.pack(side=tk.RIGHT, fill=tk.Y)
-            canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-            inner = tk.Frame(canvas, bg=FIELD)
-            inner_id = canvas.create_window(0, 0, window=inner, anchor="nw")
-            inner.bind("<Configure>", lambda e: canvas.config(scrollregion=canvas.bbox("all")))
-            canvas.bind("<Configure>", lambda e: canvas.itemconfigure(inner_id, width=e.width))
-
-            def wheel(e):
-                canvas.yview_scroll(int(-e.delta / 120) * 2, "units")
-                return "break"  # sonst scrollt ein Mausrad-Binding des Toplevels ein zweites Mal
-            canvas.bind("<MouseWheel>", wheel)
-
-            # Zuletzt hineingelegte Karte oben
-            for idx, c_dict in enumerate(reversed(card_list)):
-                cid = c_dict["card"]
-                p = self.passcode(cid)
-                name = self.names.get(p) or f"Karte #{cid}"
-                card_num = len(card_list) - idx
-
-                row_frame = tk.Frame(inner, bg=PANEL, bd=1, relief=tk.SOLID, padx=int(6 * s), pady=int(4 * s))
-                row_frame.pack(fill=tk.X, pady=int(3 * s), padx=int(4 * s))
-
-                tk.Label(row_frame, text=f"#{card_num}", fg=GOLD, bg=PANEL, font=self.font_small_bold,
-                         width=4).pack(side=tk.LEFT)
-
-                thumb_w, thumb_h = int(28 * s), int(41 * s)
-                img = self._card_image(p, thumb_w, thumb_h, 0) if p else None
-                if img:
-                    lbl_img = tk.Label(row_frame, image=img, bg=PANEL)
-                    lbl_img.image = img
-                    lbl_img.pack(side=tk.LEFT, padx=(0, int(6 * s)))
-
-                info_frame = tk.Frame(row_frame, bg=PANEL)
-                info_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-                tk.Label(info_frame, text=name, fg=TEXT, bg=PANEL, font=self.font_bold, anchor="w").pack(fill=tk.X)
-
-                info_text = ""
-                if self.db is not None and p:
-                    try:
-                        c_info = self.db.info(p)
-                        if c_info:
-                            parts = [c_info.card_type]
-                            if c_info.level:
-                                parts.append(f"Stufe {c_info.level}")
-                            if c_info.atk is not None and c_info.atk >= 0:
-                                parts.append(f"{c_info.atk} / {c_info.def_}")
-                            info_text = " · ".join(parts)
-                    except Exception:
-                        pass
-                if info_text:
-                    tk.Label(info_frame, text=info_text, fg=MUTED, bg=PANEL, font=self.font_small,
-                             anchor="w").pack(fill=tk.X)
-
-            def bind_wheel(widget):  # das Mausrad soll auch über den Zeilen scrollen, nicht nur über der Canvas
-                widget.bind("<MouseWheel>", wheel)
-                for child in widget.winfo_children():
-                    bind_wheel(child)
-            bind_wheel(inner)
+            tk.Label(win, text="Hier liegt noch keine Karte.", fg=MUTED, bg=BG, font=self.font).pack(expand=True)
+        area = ScrollFrame(win, s)
+        area.pack(fill=tk.BOTH, expand=True, padx=(int(15 * s), 0), pady=(0, int(10 * s)))
+        photos = card_images.PhotoCache(win, (int(ROW_CARD[0] * s), int(ROW_CARD[1] * s)), self.folder)
+        for card in reversed(card_list):  # zuletzt hineingelegte Karte oben
+            passcode, info = self.passcode(card["card"]), self._card_info(card["card"])
+            kind = ", ".join([info.card_type] + ([f"Stufe {info.level}"] if info.level else [])) if info else ""
+            CardRow(area.inner, Row(self.names.get(passcode) or f"Karte #{card['card']}", kind, pictures=(passcode,)),
+                    photos, s).pack(fill=tk.X)
 
         apply_frame(win)
         no_activate(win)
@@ -1696,9 +1708,9 @@ class DuelView:
 
     def _badge(self, right: int, bottom: int, text: str) -> None:
         c, s = self.canvas, self.s
-        bw, bh = int(22 * s), int(14 * s)
-        c.create_rectangle(right - bw, bottom - bh, right, bottom, fill="#101018", outline=GOLD)
-        c.create_text(right - bw // 2, bottom - bh // 2, text=text, fill=GOLD, font=self.font_small_bold)
+        bw, bh = int(24 * s), int(16 * s)
+        c.create_rectangle(right - bw, bottom - bh, right, bottom, fill=INK, width=0)
+        c.create_text(right - bw // 2, bottom - bh // 2, text=text, fill=TEXT, font=self.font_small_bold)
 
     # ── Zustand von außen ──
     def set_visible(self, visible: bool) -> None:

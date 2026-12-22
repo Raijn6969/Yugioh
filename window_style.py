@@ -32,10 +32,6 @@ DANGER = "#c93a35"      # Schließen/Löschen unter der Maus (weiß darauf ≥ 4
 # Rahmenfarben der Karten (Bildrand): Schlüssel = CardInfo.frame klein, Präfix genügt; sonst Monster
 FRAME_COLORS = {"monster": "#c4733a", "spell": "#18897b", "trap": "#9c3f78", "fusion": "#8a63c9",
                 "synchro": "#d8d8d8", "xyz": "#5a5a5a", "link": "#2a5d9c", "ritual": "#4f7fc4"}
-# UMBAU: alte Namen, bis alle Fenster umgestellt sind
-GOLD, GOLD_HOVER, AMBER, DIM, ROW_ALT = TEXT, HIGHLIGHT, TEXT, MUTED, BG
-PRIMARY, NEUTRAL, SUCCESS, DECK = TEXT, PANEL, TEXT, PANEL
-SIZE_BIG = 26
 # Knopfrollen für RoundedButton(role=…): (Füllung, Schrift, Rand, Füllung unter der Maus). Höchstens ein "primary" je
 # Ansicht. Jeder Knopf hat einen sichtbaren Rand, damit Nachbarn klar getrennt sind; nur "quiet" (✕) hat keinen.
 ROLES = {"primary": (TEXT, INK, TEXT, "#ffffff"), "neutral": (PANEL, TEXT, EDGE, HIGHLIGHT),

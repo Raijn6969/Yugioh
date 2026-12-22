@@ -828,7 +828,7 @@ class ExtrasPanelTest(unittest.TestCase):
         switches["handtrap"].invoke(True)
         self.assertTrue(self.db.handtrap("1").handtrap)
         self.assertEqual(self.panel.handtrap_kpi.copies, 40)
-        self.assertEqual(self.panel._hover_content(self.panel.analysis.entry_at("Main", 0)).badge2[0], "HANDTRAP ✓")
+        self.assertEqual(self.panel._hover_content(self.panel.analysis.entry_at("Main", 0)).badges[-1][0], "Handtrap")
         self.panel._reset_ratings(self.panel.analysis.entry_at("Main", 0))
         self.assertFalse(self.db.handtrap("1").handtrap)
 
@@ -1132,24 +1132,19 @@ class ExtrasPanelTest(unittest.TestCase):
             self.pump(0.3)
         raise_topmost.assert_called_once_with(self.panel.hover._hwnd)
 
-    def test_hover_shows_analysis_then_stats(self):
-        import hover_card
+    def test_hover_shows_stats_with_growing_bars(self):
         self.panel.set_scan(self.scan)
-        with mock.patch.object(hover_card, "ANALYSIS_TIME", 0.3), \
-                mock.patch.object(self.panel.hover, "show", wraps=self.panel.hover.show) as show:
-            self.cursor = FRAME.point(*self.scan.zones[0][1][1])  # 2. Karte: Lukias
-            self.pump(0.3)
-            show.assert_called_once()
-            self.assertEqual(self.panel.hover.phase, "loading")
-            self.assertEqual(self.panel._highlighted, "1")
-            self.pump(1.2)
-        self.assertEqual(self.panel.hover.phase, "done")
+        self.cursor = FRAME.point(*self.scan.zones[0][1][1])  # 2. Karte: Lukias
+        self.pump(0.9)
+        self.assertEqual(self.panel._highlighted, "1")
         content = self.panel.hover.content
         self.assertEqual(content.title, "Lukias")
         self.assertIn("33,8 %", [row.value for row in content.rows])
-        self.assertNotIn("2. ZUG · 6 KARTEN", [row.label for row in content.rows])  # nur mit Option
-        self.assertEqual(content.badge[0], "STARTER ✓")
-        self.assertIn("sucht 1 Karte", content.badge_note)
+        self.assertNotIn("2. Zug", [row.label for row in content.rows])  # nur mit Option
+        self.assertEqual([text for text, _ in content.badges], ["Starter"])
+        self.assertIn("sucht 1 Karte", content.note)
+        item, x, _, width, _, share = self.panel.hover._bars[0]
+        self.assertAlmostEqual(self.panel.hover.canvas.coords(item)[2], x + width * share, delta=1)  # voll ausgefahren
         self.assertFalse(self.panel.watcher.active())  # Hover-Fenster liegt evtl. über dem Deck → keine Prüfung
         self.cursor = (1500, 500)  # weg vom Deck
         self.pump(0.15)
@@ -1157,22 +1152,12 @@ class ExtrasPanelTest(unittest.TestCase):
         self.pump(0.4)
         self.assertFalse(self.panel.hover.visible)
 
-    def test_animation_is_not_skipped_when_the_ui_hangs(self):
-        # Beim ersten Anzeigen über dem Vollbild-Spiel kann die Oberfläche kurz hängen: das darf die Analyse-
-        # Animation nicht "verbrauchen" (sonst springt das Fenster gleich zu "Analyse abgeschlossen")
-        import hover_card
-        clock = [100.0]
-        with mock.patch.object(hover_card.time, "monotonic", lambda: clock[0]):
-            card = self.panel.hover
-            card.show((10, 10, 50, 80), "Lukias", lambda: hover_card.HoverContent("Lukias", "", []), duration=1.0)
-            clock[0] += 2.0          # Hänger direkt nach dem Zeigen
-            card._animate()
-            self.assertEqual(card.phase, "loading")
-            for _ in range(40):      # danach normale Bilder (30 ms)
-                clock[0] += 0.03
-                card._animate()
-            self.assertEqual(card.phase, "done")
-            card.hide()
+    def test_hover_survives_broken_stats(self):
+        card = self.panel.hover
+        card.show((10, 10, 50, 80), "Lukias", mock.Mock(side_effect=ValueError("kaputt")))
+        self.assertEqual(card.content.title, "Lukias")
+        self.assertIn("kaputt", card.content.warning)
+        card.hide()
 
     def test_quick_sweeps_do_not_open_the_window(self):
         import extras_panel
@@ -1201,10 +1186,10 @@ class ExtrasPanelTest(unittest.TestCase):
         self.panel.set_scan(self.scan)
         ash = self.panel.analysis.entry_at("Main", 3)
         content = self.panel._hover_content(ash)
-        self.assertEqual((content.badge[0], content.badge_note), ("KEIN STARTER", ""))
-        self.assertEqual(content.badge2[0], "HANDTRAP ✓")
-        self.assertIn("abwerfen", content.badge2_note)
-        self.assertIsNone(self.panel._hover_content(self.panel.analysis.entry_at("Main", 0)).badge2)
+        self.assertEqual([text for text, _ in content.badges], ["Handtrap"])
+        self.assertIn("abwerfen", content.note)
+        self.assertNotIn("Handtrap", [text for text, _ in self.panel._hover_content(
+            self.panel.analysis.entry_at("Main", 0)).badges])
 
     def test_second_turn_chances_are_an_option(self):
         saved = []
@@ -1356,8 +1341,12 @@ class ExtrasPanelTest(unittest.TestCase):
         self.panel.options_view.invoke("Animation")  # aus
         self.assertFalse(self.panel.settings["DECK_HOVER_ANIMATION"])
         self.cursor = FRAME.point(*self.scan.zones[0][1][1])
-        self.pump(0.3)
-        self.assertEqual(self.panel.hover.phase, "done")  # Stats sofort, ohne "Analyse…"
+        card = self.panel.hover
+        with mock.patch.object(card, "show", wraps=card.show) as show:
+            self.pump(0.3)
+        card.show(*show.call_args.args)
+        item, x, _, width, _, share = card._bars[0]
+        self.assertAlmostEqual(card.canvas.coords(item)[2], x + width * share, delta=1)  # Balken sofort voll
         self.assertEqual(self.panel.hover.content.title, "Lukias")
 
     def test_starter_can_be_changed_by_click(self):

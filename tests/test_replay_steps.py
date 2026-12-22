@@ -147,10 +147,10 @@ class DescribeTest(unittest.TestCase):
                                  ("Fusion Monster", "Fusionsbeschwörung"),
                                  ("Ritual Effect Monster", "Ritualbeschwörung"), ("Effect Monster", "")):
             self.assertEqual(rs.summon_label(card_type), label)
-        self.assertEqual(rs.activation_label("Effect Monster"), "EFFEKT")
-        self.assertEqual(rs.activation_label("Spell Card"), "AKTIVIERT")
-        self.assertEqual(rs.activation_label("Trap Card"), "AKTIVIERT")
-        self.assertEqual(rs.activation_label(""), "AKTIVIERT")
+        self.assertEqual(rs.activation_label("Effect Monster"), "Effekt")
+        self.assertEqual(rs.activation_label("Spell Card"), "Aktiviert")
+        self.assertEqual(rs.activation_label("Trap Card"), "Aktiviert")
+        self.assertEqual(rs.activation_label(""), "Aktiviert")
 
 
 class BuildStepsTest(unittest.TestCase):
@@ -163,7 +163,7 @@ class BuildStepsTest(unittest.TestCase):
         steps = rs.build_steps(frames, tracker_like, 0, name_of, type_of)
         self.assertEqual([s.kind for s in steps], ["still", "still", "beschworen", "still"])
         self.assertEqual(steps[2].text, "Du beschwörst Ash Blossom")
-        self.assertEqual(steps[2].label, "BESCHWOREN")
+        self.assertEqual(steps[2].label, "Beschworen")
         self.assertEqual(steps[3].lp, {1: -1000})
         self.assertEqual([s.dur for s in steps], [0.0, 0.0, 0.7, 0.5])       # LP-Schritt dauert kurz
         self.assertEqual(steps[0].text, "")
@@ -187,7 +187,7 @@ class BuildStepsTest(unittest.TestCase):
         act = {"uid": 7, "team": 1, "card": 100}
         steps = rs.build_steps(frames, [state(), state(act)], 0, name_of, type_of)
         self.assertEqual((steps[1].kind, steps[1].text, steps[1].label),
-                         ("aktiviert", "Gegner aktiviert Ash Blossom", "EFFEKT"))
+                         ("aktiviert", "Gegner aktiviert Ash Blossom", "Effekt"))
 
     def test_opening_hand_before_the_first_phase_has_no_step(self):
         deck, hand = row(1, 0, rr.DECK, 100), row(1, 0, rr.HAND, 100)
@@ -239,33 +239,33 @@ class LogStepTest(unittest.TestCase):
         return step.kind, step.text, step.label
 
     def test_every_event_kind(self):
-        self.assertEqual(self.one(act(11, 100)), ("aktiviert", "Du aktivierst Ash Blossom", "EFFEKT"))
-        self.assertEqual(self.one(act(11, 300)), ("aktiviert", "Du aktivierst Triple Tactics Talent", "AKTIVIERT"))
+        self.assertEqual(self.one(act(11, 100)), ("aktiviert", "Du aktivierst Ash Blossom", "Effekt"))
+        self.assertEqual(self.one(act(11, 300)), ("aktiviert", "Du aktivierst Triple Tactics Talent", "Aktiviert"))
         self.assertEqual(self.one(act(5, 200, 1, 14)),
-                         ("beschworen", "Gegner beschwört Accesscode Talker (Linkbeschwörung)", "LINKBESCHWÖRUNG"))
-        self.assertEqual(self.one(act(3, 100)), ("beschworen", "Du beschwörst Ash Blossom", "BESCHWOREN"))
+                         ("beschworen", "Gegner beschwört Accesscode Talker (Linkbeschwörung)", "Linkbeschwörung"))
+        self.assertEqual(self.one(act(3, 100)), ("beschworen", "Du beschwörst Ash Blossom", "Beschworen"))
         self.assertEqual(self.one(act(49, 100, cost=1)),
-                         ("kosten", "Du schickst Ash Blossom als Kosten auf den Friedhof", "KOSTEN"))
+                         ("kosten", "Du schickst Ash Blossom als Kosten auf den Friedhof", "Kosten"))
         self.assertEqual(self.one(act(46, 100, 1, cost=1))[1], "Gegner verbannt Ash Blossom als Kosten")
         self.assertEqual(self.one(act(51, 100, cost=1))[1], "Du wirfst Ash Blossom als Kosten ab")
         self.assertEqual(self.one(act(24, 100, cost=1))[:2], ("kosten", "Du zahlst Ash Blossom als Kosten"))
-        self.assertEqual(self.one(act(23, 100)), ("ziel", "Ash Blossom wird zum Ziel", "ZIEL"))
-        self.assertEqual(self.one(act(12, 100)), ("negiert", "Ash Blossom wird negiert", "NEGIERT"))
-        self.assertEqual(self.one(act(20, 100)), ("zerstoert", "Ash Blossom wird durch Kampf zerstört", "ZERSTÖRT"))
+        self.assertEqual(self.one(act(23, 100)), ("ziel", "Ash Blossom wird zum Ziel", "Ziel"))
+        self.assertEqual(self.one(act(12, 100)), ("negiert", "Ash Blossom wird negiert", "Negiert"))
+        self.assertEqual(self.one(act(20, 100)), ("zerstoert", "Ash Blossom wird durch Kampf zerstört", "Zerstört"))
         self.assertEqual(self.one(act(21, 100))[1], "Ash Blossom wird durch Effekt zerstört")
         self.assertEqual(self.one(act(10, 100, 0, 1, rc=200, zt=1)),
-                         ("angriff", "Ash Blossom greift Accesscode Talker an", "ANGRIFF"))
+                         ("angriff", "Ash Blossom greift Accesscode Talker an", "Angriff"))
         self.assertEqual(self.one(act(10, 100, 0, 1))[1], "Ash Blossom greift direkt an")
         self.assertEqual(self.one(act(26, 100)), ("hand", "Du fügst Ash Blossom deiner Hand hinzu", ""))
         self.assertEqual(self.one(act(1, 0)), ("hand", "Du ziehst eine Karte", ""))
-        self.assertEqual(self.one(act(13, 0, 1, 13)), ("gesetzt", "Gegner setzt eine Karte", "GESETZT"))
-        self.assertEqual(self.one(chain_entry(2, 200, 1, res=1)), ("kette", "Kette 2 löst auf", "KETTE 2 LÖST AUF"))
+        self.assertEqual(self.one(act(13, 0, 1, 13)), ("gesetzt", "Gegner setzt eine Karte", "Gesetzt"))
+        self.assertEqual(self.one(chain_entry(2, 200, 1, res=1)), ("kette", "Kette 2 löst auf", "Kette 2 löst auf"))
 
     def test_xyz_summon_material_and_showing_as_cost(self):
         self.assertEqual(self.one(act(7, 400)),
-                         ("beschworen", "Du beschwörst Number 39 (Xyz-Beschwörung)", "XYZ-BESCHWÖRUNG"))
+                         ("beschworen", "Du beschwörst Number 39 (Xyz-Beschwörung)", "Xyz-Beschwörung"))
         self.assertEqual(self.one(act(28, 100)), ("material", "Ash Blossom wird Xyz-Material", ""))
-        self.assertEqual(self.one(act(31, 100)), ("kosten", "Du zeigst Ash Blossom als Kosten vor", "KOSTEN"))
+        self.assertEqual(self.one(act(31, 100)), ("kosten", "Du zeigst Ash Blossom als Kosten vor", "Kosten"))
         self.assertEqual(self.one(act(31, 100, 1))[1], "Gegner zeigt Ash Blossom als Kosten vor")
         step = log_steps(act(28, 100), act(7, 400))[1]
         self.assertEqual((step.kind, step.text), ("beschworen", "Du beschwörst Number 39 (Xyz-Beschwörung)"
@@ -274,7 +274,7 @@ class LogStepTest(unittest.TestCase):
 
     def test_cost_sending_itself_to_the_graveyard(self):
         self.assertEqual(self.one(act(50, 100, cost=1)),
-                         ("kosten", "Du schickst Ash Blossom als Kosten auf den Friedhof", "KOSTEN"))
+                         ("kosten", "Du schickst Ash Blossom als Kosten auf den Friedhof", "Kosten"))
         self.assertEqual(self.one(act(50, 100, 1, cost=1))[1],
                          "Gegner schickt Ash Blossom als Kosten auf den Friedhof")
 
@@ -360,7 +360,7 @@ class LogStepTest(unittest.TestCase):
         self.assertEqual([s.kind for s in steps], ["still", "still", "aktiviert"])
         self.assertEqual((steps[1].text, steps[1].dur), ("", 0.0))             # erscheint nicht in der Schrittliste
         self.assertEqual((steps[2].text, steps[2].label, steps[2].dur),
-                         ("Du aktivierst Triple Tactics Talent", "AKTIVIERT", 0.85 + 0.6))
+                         ("Du aktivierst Triple Tactics Talent", "Aktiviert", 0.85 + 0.6))
         again = rs.build_steps([frame(hand), dict(frame(hand), log=[act(11, 300)]), frame(hand)], [state()] * 3, 0,
                                name_of, type_of)
         self.assertEqual([s.kind for s in again], ["still", "aktiviert", "still"])   # Karte bleibt: unverändert

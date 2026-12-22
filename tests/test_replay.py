@@ -352,7 +352,7 @@ class PlaybackTest(unittest.TestCase):
         self.assertIsNone(view._job)
         view.mode_btn.invoke()                            # Deck-Ansicht
         self.assertEqual(view.mode, "decks")
-        self.assertIn("SIEG", texts())
+        self.assertIn("Sieg", texts())
 
 
 class ExportTest(unittest.TestCase):
@@ -392,7 +392,7 @@ class ExportTest(unittest.TestCase):
         self.assertTrue(data["cards"]["1001"]["img"].startswith("data:image/jpeg;base64,"))
         self.assertNotIn("img", data["cards"]["1002"])                # ohne Bild: nur der Name
         self.assertEqual(data["decks"], [{"main": ["1001"], "extra": []}, {"main": ["1002"], "extra": []}])
-        self.assertIn("SIEG", data["result"])
+        self.assertIn("Sieg", data["result"])
         self.assertEqual(len(data["frames"]), 3)
         shown = self.re.build_data(self.replay, match, self.db, hide_opponent=False, folder=self.images,
                                    download=False)

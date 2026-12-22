@@ -39,8 +39,8 @@ from deck_analysis import DeckAnalysis, DeckEntry, DeckWatcher, current_changes,
 from debug_log import clear_changed, dlog_changed
 from deck_export import DeckScan
 from deck_wall import CardWall, Kpi, WallCard, percent as pct
-from draw_odds import HAND_FIRST, HAND_SECOND, p_at_least, p_exactly
-from hover_card import ANALYSIS_TIME, HoverCard, HoverContent, HoverRow
+from draw_odds import HAND_FIRST, p_at_least, p_exactly
+from hover_card import HoverCard, HoverContent, HoverRow
 from options_view import OptionsView
 from rounded_button import RoundedButton, close_button, icon_button
 from ui_parts import EDGE_PAD, Meter, Rail, Segment, Skeleton, Strip, add_tip
@@ -75,15 +75,15 @@ SPELL_KINDS = {"Normal": "Normal", "Quick-Play": "Schnell", "Field": "Feld", "Co
 
 
 def type_line(info: Optional[CardInfo]) -> str:
-    """'Monster · Stufe 4 · Dracotail' aus den gespeicherten Kartendaten."""
+    """'Monster, Stufe 4, Dracotail' aus den gespeicherten Kartendaten."""
     if info is None:
         return ""
     parts = []
     card_type = info.card_type.lower()
     if "spell" in card_type:
-        parts.append(f"Zauber · {SPELL_KINDS.get(info.race, info.race)}")
+        parts.append(f"Zauber, {SPELL_KINDS.get(info.race, info.race)}")
     elif "trap" in card_type:
-        parts.append(f"Falle · {SPELL_KINDS.get(info.race, info.race)}")
+        parts.append(f"Falle, {SPELL_KINDS.get(info.race, info.race)}")
     else:
         kind = next((k.capitalize() for k in ("fusion", "synchro", "xyz", "link") if k in card_type), "Monster")
         parts.append(kind)
@@ -91,7 +91,7 @@ def type_line(info: Optional[CardInfo]) -> str:
             parts.append(f"{'Rang' if kind == 'Xyz' else 'Stufe'} {info.level}")
     if info.archetype:
         parts.append(info.archetype)
-    return " · ".join(parts)
+    return ", ".join(parts)
 
 
 class ExtrasPanel:
@@ -184,7 +184,7 @@ class ExtrasPanel:
         apply_frame(self.win)
         no_activate(self.win)  # Klicks lassen Master Duel aktiv (sonst Taskleiste über dem Spiel)
         self.win.bind("<Escape>", lambda e: self.close())
-        self.hover = HoverCard(master, scale)
+        self.hover = HoverCard(master, scale, image_folder)
         self._poll()
 
     # ── Aufbau ──
@@ -1295,36 +1295,33 @@ class ExtrasPanel:
             return
         self._highlight(entry.key)
         rect = slot_rect(frame, self.analysis.scan.zones, *slot)
-        # Ohne Animation: Stats sofort (schont die FPS des Spiels)
-        self.hover.show(rect, entry.name, lambda: self._hover_content(entry),
-                        duration=ANALYSIS_TIME if self.animation.get() else 0)
+        self.hover.show(rect, entry.name, lambda: self._hover_content(entry))
 
     def _hover_content(self, entry: DeckEntry) -> HoverContent:
         stats = self.analysis.stats(entry)
         warning = "Deck geändert – bitte neu scannen" if self.watcher and self.watcher.reason else ""
         if entry.key.startswith("?"):
             return HoverContent("Karte nicht erkannt", "", [], warning=warning or "Bitte neu scannen")
+        kind = type_line(stats.info)
         if entry.zone == "Extra":
-            rows = [HoverRow("IM EXTRA DECK", f"{entry.copies}×"), HoverRow("ZIEHCHANCE", "wird nicht gezogen", MUTED)]
-            return HoverContent(entry.name, type_line(stats.info), rows, warning=warning)
-        rows = [HoverRow("IM DECK", f"{entry.copies}× / {stats.deck_size}"),
-                HoverRow(f"1. ZUG · {HAND_FIRST} KARTEN", pct(stats.first), INFO, stats.first)]
+            return HoverContent(entry.name, kind, [HoverRow("Im Extra Deck", f"{entry.copies}×")], warning=warning,
+                                picture=entry.key)
+        rows = [HoverRow("Im Deck", f"{entry.copies} von {stats.deck_size}"),
+                HoverRow("1. Zug", pct(stats.first), stats.first)]
         if self.show_second.get():
-            rows.append(HoverRow(f"2. ZUG · {HAND_SECOND} KARTEN", pct(stats.second), INFO, stats.second))
+            rows.append(HoverRow("2. Zug", pct(stats.second), stats.second))
         if entry.copies >= 2:
-            rows.append(HoverRow("2+ KOPIEN (1. ZUG)", pct(stats.two_first), MUTED))
-        starter = stats.starter
-        badge = {True: ("STARTER ✓", GOOD), False: ("KEIN STARTER", MUTED),
-                 None: ("STARTER ?", WARN)}[starter.starter]
-        # Bei "kein Starter" keine Begründung (nur bei Ja bzw. unbekannt interessant)
-        note = "" if starter.starter is False else ("von dir festgelegt" if starter.manual else starter.reason)
-        # Handtrap nur anzeigen, wenn sie eine ist (mit Begründung)
-        handtrap = stats.handtrap
-        badge2, note2 = None, ""
-        if handtrap.handtrap:
-            badge2 = ("HANDTRAP ✓", GOOD)
-            note2 = "Handtrap: " + ("von dir festgelegt" if handtrap.manual else handtrap.reason)
-        return HoverContent(entry.name, type_line(stats.info), rows, badge, note, warning, badge2, note2)
+            rows.append(HoverRow("2+ Kopien", pct(stats.two_first), stats.two_first))
+        badges, notes = [], []
+        for role, on, color, result in (("Starter", stats.starter.starter, GOOD, stats.starter),
+                                        ("Handtrap", stats.handtrap.handtrap, HAND, stats.handtrap)):
+            if on:  # Begründung nur bei Ja
+                badges.append((role, color))
+                notes.append(f"{role}: " + ("von dir festgelegt" if result.manual else result.reason))
+        if stats.starter.starter is None:
+            badges.append(("Starter unklar", WARN))
+            notes.append(stats.starter.reason)
+        return HoverContent(entry.name, kind, rows, tuple(badges), "\n".join(n for n in notes if n), warning, entry.key)
 
     # ── Deck-Änderungen ──
     def _start_watcher(self, scan: DeckScan) -> None:

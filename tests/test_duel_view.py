@@ -3,6 +3,7 @@
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import duel_view as dv
 import replay_recorder as rr
@@ -33,10 +34,10 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(dv.unique(["1", "1", "2", "1"]), [("1", 3), ("2", 1)])
 
     def test_result_and_details(self):
-        self.assertEqual(dv.result_text(entry(1))[0], "SIEG")
-        self.assertEqual(dv.result_text(entry(1, mh.LOSS))[0], "NIEDERLAGE")
+        self.assertEqual(dv.result_text(entry(1))[0], "Sieg")
+        self.assertEqual(dv.result_text(entry(1, mh.LOSS))[0], "Niederlage")
         text = dv.details(entry(1))
-        self.assertTrue(text.startswith("Zweiter  ·  Münzwurf verloren  ·  9 Züge  ·  Ranked"), text)
+        self.assertTrue(text.startswith("Zweiter, Münzwurf verloren, 9 Züge, Ranked"), text)
         self.assertNotIn("Münzwurf", dv.details(entry(1, coin=None)))
 
 
@@ -50,7 +51,6 @@ class DuelViewTest(unittest.TestCase):
         self.folder = tempfile.mkdtemp()  # keine Kartenbilder → Platzhalter mit Namen, kein Download im Test
 
     def view(self, matches, index=0, replay=False):
-        from unittest import mock
         patch = mock.patch.object(dv.card_images, "download", return_value=0)
         patch.start()
         self.addCleanup(patch.stop)
@@ -63,18 +63,17 @@ class DuelViewTest(unittest.TestCase):
         return [view.canvas.itemcget(i, "text") for i in view.canvas.find_all() if view.canvas.type(i) == "text"]
 
     def test_failing_name_lookup_is_logged_and_the_view_still_opens(self):
-        from unittest import mock
         self.db.infos = mock.Mock(side_effect=OSError("gesperrt"))
         with mock.patch.object(dv, "dlog_changed") as log:
             view = self.view([entry(1)])
         log.assert_called_with("duel-names", "[DUELL] Kartennamen nicht geladen: gesperrt")
-        self.assertIn("SIEG", self.texts(view))
+        self.assertIn("Sieg", self.texts(view))
 
     def test_shows_both_decks_result_and_browses(self):
         view = self.view([entry(2), entry(1, mh.LOSS, opp_code="")])
         texts = self.texts(view)
-        self.assertIn("SIEG", texts)
-        self.assertIn("GEGNER · Blue-Eyes", texts)
+        self.assertIn("Sieg", texts)
+        self.assertIn("Gegner: Blue-Eyes", texts)
         self.assertIn("Ash Blossom", texts)       # Platzhalter mit Kartenname (kein Bild)
         self.assertIn("3×", texts)                 # Gegner: 3 Kopien
         self.assertIn("4", texts)                  # dein Deck-Stapel: 4 Karten
@@ -83,7 +82,7 @@ class DuelViewTest(unittest.TestCase):
         self.assertEqual(view.index, 0)
         view.older_btn.invoke()
         texts = self.texts(view)
-        self.assertIn("NIEDERLAGE", texts)
+        self.assertIn("Niederlage", texts)
         self.assertTrue(any(t.startswith("Deck unbekannt – das Gegner-Deck kommt mit der Match History")
                             for t in texts))
 
@@ -123,7 +122,6 @@ class DuelViewTest(unittest.TestCase):
         self.assertLessEqual(tip_box[3], view.size[1])
 
     def test_tip_not_redrawn_for_same_card(self):
-        from unittest import mock
         view = self.view([entry(1)])
         c = view.canvas
         tag, box = self.hover_card(view)
@@ -172,7 +170,6 @@ class DuelViewTest(unittest.TestCase):
         panel = WinratePanel(self.root, db, {}, lambda: None, on_open=lambda *a: None, on_close=lambda: None,
                              tracking=True)
         self.addCleanup(panel.close)
-        from unittest import mock
         with mock.patch.object(dv.card_images, "download", return_value=0):
             panel.view_duel(0)
             self.root.update()
@@ -196,14 +193,25 @@ class DuelViewTest(unittest.TestCase):
 
     def test_pile_inspector_wheel_scrolls_over_the_rows_too(self):
         view = self.view([entry(1)], replay=True)
-        view._open_pile_inspector("Friedhof", [{"uid": 10, "card": 101, "team": 0}], 0)
+        view._open_pile_inspector("Friedhof", [{"uid": n, "card": 101, "team": 0} for n in range(40)], 0)
+        area = next(w for w in view._pile_inspector.winfo_children() if isinstance(w, dv.ScrollFrame))
+        view._pile_inspector.update()
+        rows = area.inner.winfo_children()
+        self.assertEqual(len(rows), 40)
+        rows[0].event_generate("<MouseWheel>", delta=-120, x=5, y=5)
+        self.root.update()
+        self.assertGreater(area.canvas.yview()[0], 0.0)
 
-        def widgets(widget):
-            return [widget] + [w for child in widget.winfo_children() for w in widgets(child)]
-        canvas = next(w for w in widgets(view._pile_inspector) if isinstance(w, tk.Canvas))
-        rows = widgets(canvas.winfo_children()[0])
-        self.assertGreater(len(rows), 2)
-        self.assertTrue(all(w.bind("<MouseWheel>") for w in rows + [canvas]))
+    def test_timeline_click_jumps_and_marks_the_turns(self):
+        from types import SimpleNamespace
+        jumps = []
+        line = dv.Timeline(self.root, jumps.append, 1.0)
+        line.load([{"turn": "Turn 1"}, {"turn": "Turn 1"}, {"turn": "Turn 2"}, {"turn": "Turn 2"}, {"turn": "Turn 3"}])
+        self.assertEqual(line.turns, [2, 4])
+        with mock.patch.object(line, "winfo_width", return_value=428):  # 14 px Rand, 100 px je Schritt
+            for x in (-50, 14, 210, 999):
+                line._jump(SimpleNamespace(x=x))
+        self.assertEqual(jumps, [0, 0, 2, 4])
 
     def test_tip_text_draws_tip_with_bold_font(self):
         view = self.view([entry(1)])
@@ -256,7 +264,6 @@ class AnimationTest(unittest.TestCase):
         self.folder = tempfile.mkdtemp()
 
     def view(self, frames=FRAMES, passcodes=None):
-        from unittest import mock
         db = mock_db()
         db.konami_passcodes = lambda: passcodes or {}
         db.info = lambda passcode: None
@@ -336,7 +343,6 @@ class AnimationTest(unittest.TestCase):
         self.assertEqual((view._anim, view._job), (None, None))
 
     def test_playing_skips_invisible_steps_and_stops_at_the_end(self):
-        from unittest import mock
         view = self.view()
         view.speed = 4.0
         clock, seen = Clock(), []
@@ -366,12 +372,11 @@ class AnimationTest(unittest.TestCase):
         self.assertTrue(view.playing)
         view.set_visible(False)
         self.assertEqual((view.playing, view._job, view.ctrl_buttons["play"].cget("text")),
-                         (False, None, "▶ Abspielen"))
+                         (False, None, "Abspielen"))
         view.set_visible(True)
         self.assertEqual((view.playing, view._job), (False, None))
 
     def test_field_fits_every_screen_and_leaves_room_for_sideways_cards(self):
-        from unittest import mock
         for screen_w, screen_h in ((1920, 1080), (1366, 768), (1080, 1920)):
             width = mock.patch.object(self.root, "winfo_screenwidth", return_value=screen_w)
             height = mock.patch.object(self.root, "winfo_screenheight", return_value=screen_h)
@@ -394,7 +399,6 @@ class AnimationTest(unittest.TestCase):
 
     def animate(self, view, step, frac):
         """Schritt vor und die Animation auf frac (0…1) des Weges stellen; Uhr ist gesteuert."""
-        from unittest import mock
         clock = Clock()
         with mock.patch.object(dv.time, "perf_counter", clock):
             view.manual(step - 1, False)
@@ -412,14 +416,13 @@ class AnimationTest(unittest.TestCase):
 
     def test_summon_shows_a_shield_only_while_it_runs(self):
         view = self.view()
-        self.assertIn("BESCHWOREN", self.animate(view, 2, 0.5))
+        self.assertIn("Beschworen", self.animate(view, 2, 0.5))
         after = self.finish(view)
-        self.assertNotIn("BESCHWOREN", after)
+        self.assertNotIn("Beschworen", after)
         self.assertIn("Du beschwörst eine Karte", after)             # Schritt-Text bleibt stehen
 
     def sideways(self, frames):
         """Beschwörung (Schritt 1) mitten im Gleiten."""
-        from unittest import mock
         view = self.view(frames, {100: "123"})
         with mock.patch.object(view, "_card_image", return_value=None) as image:
             self.animate(view, 1, 0.3)
@@ -439,27 +442,25 @@ class AnimationTest(unittest.TestCase):
     def test_activation_effect_and_step_text(self):
         view = self.view([frame(row(1, rr.HAND)), frame(row(1, rr.MOVING))])
         self.assertEqual(view.steps[1].kind, "aktiviert")
-        self.assertIn("AKTIVIERT", self.animate(view, 1, 0.5))
+        self.assertIn("Aktiviert", self.animate(view, 1, 0.5))
         after = self.finish(view)
-        self.assertNotIn("AKTIVIERT", after)
+        self.assertNotIn("Aktiviert", after)
         self.assertIn("Du aktivierst eine Karte", after)
 
     def test_activation_glides_to_the_field_first_and_then_runs_at_the_new_place(self):
-        from unittest import mock
         frames = [frame(row(1, rr.HAND)), dict(frame(row(1, rr.FIELD_ZONE)), log=[act(11, 100)])]
         view = self.view(frames)
         step = view.steps[1]
         self.assertEqual((step.kind, step.dur), ("aktiviert", 0.85 + 0.6))
-        self.assertNotIn("AKTIVIERT", self.animate(view, 1, 0.2))          # noch beim Gleiten
+        self.assertNotIn("Aktiviert", self.animate(view, 1, 0.2))          # noch beim Gleiten
         spots = []
         with mock.patch.object(view, "_draw_activation", side_effect=lambda spot, *a: spots.append(spot)):
             self.animate(view, 1, 0.7)
         item = view._scene(1)[0][1]
         self.assertEqual(spots, [(item.x, item.y)])                          # Aktivierung am Ziel, nicht in der Hand
-        self.assertIn("AKTIVIERT", self.animate(view, 1, 0.7))
+        self.assertIn("Aktiviert", self.animate(view, 1, 0.7))
 
     def test_defense_monster_stays_sideways_while_it_activates(self):
-        from unittest import mock
         for team, angle in ((0, 90), (1, 270)):
             with self.subTest(team=team):
                 defender = row(1, 0, team=team)
@@ -473,7 +474,6 @@ class AnimationTest(unittest.TestCase):
                 self.assertTrue(big and all(a[3] == angle for a in big), image.call_args_list)
 
     def test_target_in_the_graveyard_is_shown_on_top_only_during_its_step(self):
-        from unittest import mock
         old, new = row(1, rr.GRAVE, 100), row(2, rr.GRAVE, 101, index=1)
         frames = [frame(old), frame(old, new), dict(frame(old, new), log=[act(23, 100, zone=rr.GRAVE)])]
         view = self.view(frames, {100: "123", 101: "456"})
@@ -495,8 +495,8 @@ class AnimationTest(unittest.TestCase):
     def test_set_card_is_flipped_and_marked(self):
         view = self.view([frame(row(1, rr.HAND)), frame(row(1, 9, face=0))])
         self.assertEqual((view.steps[1].kind, view.steps[1].text), ("gesetzt", "Du setzt eine Karte"))
-        self.assertNotIn("gesetzt", self.animate(view, 1, 0.3))      # erst offen gezeigt, noch kein Schild
-        self.assertIn("gesetzt", self.finish(view))                  # verdeckt, eigene Karte: Schild
+        self.assertNotIn("Gesetzt", self.animate(view, 1, 0.3))      # erst offen gezeigt, noch kein Schild
+        self.assertIn("Gesetzt", self.finish(view))                  # verdeckt, eigene Karte: Schild
 
     def test_chain_numbers_and_bar(self):
         hidden = row(2, rr.HAND, 200, face=0, team=1)
@@ -504,18 +504,18 @@ class AnimationTest(unittest.TestCase):
                   frame(row(1, 9), row(2, rr.MOVING, 200, team=1))]
         view = self.view(frames)
         view.manual(1, False)
-        self.assertIn("KETTE (1)", self.texts(view))
+        self.assertIn("Kette, 1 Glied", self.texts(view))
         view.manual(2, False)
         texts = self.texts(view)
-        self.assertIn("KETTE (2)", texts)
+        self.assertIn("Kette, 2 Glieder", texts)
         self.assertEqual(texts.count("1") >= 2 and texts.count("2") >= 2, True)    # Plakette und Zeile je Glied
 
     def test_search_shows_the_added_card_big(self):
         frames = [frame(row(1, rr.DECK, 5)), frame(row(1, rr.HAND, 5))]
         view = self.view(frames, passcodes={5: "5"})
         self.assertEqual(view.steps[1].text, "Du fügst Ash Blossom deiner Hand hinzu")
-        self.assertIn("ZUR HAND HINZUGEFÜGT", self.animate(view, 1, 0.5))
-        self.assertNotIn("ZUR HAND HINZUGEFÜGT", self.finish(view))
+        self.assertIn("Zur Hand hinzugefügt", self.animate(view, 1, 0.5))
+        self.assertNotIn("Zur Hand hinzugefügt", self.finish(view))
 
     def list_texts(self, view):
         c = view.steplist
@@ -527,7 +527,7 @@ class AnimationTest(unittest.TestCase):
         self.assertEqual([n for n, top, bottom in view._rows], [2, 4])           # Schritte 0, 1, 3: "still"
         texts = self.list_texts(view)
         self.assertIn("Du beschwörst eine Karte", texts)
-        self.assertEqual(texts.count("Turn 1  ·  Main1"), 1)   # Zug/Phase nur beim Wechsel, nicht je Zeile
+        self.assertEqual(texts.count("Turn 1, Main1"), 1)   # Zug/Phase nur beim Wechsel, nicht je Zeile
         self.assertNotIn("", texts)
         view.manual(1)
         view.manual(2)                                    # animiert
@@ -545,7 +545,7 @@ class AnimationTest(unittest.TestCase):
         self.assertEqual(view._marked, 2)
         view.manual(4, False)
         self.assertEqual(view._marked, 4)
-        self.assertEqual(mark(), dv.PANEL)
+        self.assertEqual(mark(), dv.RAIL)
 
     def test_window_is_wider_for_the_list_but_not_the_field(self):
         view = self.view()
@@ -630,26 +630,27 @@ class AnimationTest(unittest.TestCase):
         ovals = lambda color: [i for i in view.canvas.find_all() if view.canvas.type(i) == "oval"  # noqa: E731
                                and view.canvas.itemcget(i, "fill") == color]
         view.manual(1, False)
-        self.assertIn("KETTE (1)", self.texts(view))
+        self.assertIn("Kette, 1 Glied", self.texts(view))
         view.manual(2, False)
         texts = self.texts(view)
-        self.assertIn("KETTE (2)", texts)
+        self.assertIn("Kette, 2 Glieder", texts)
         self.assertIn("Gegner aktiviert Elfnote Lucina (Kette 2)", texts)
         self.assertEqual(ovals(dv.RESOLVING), [])
-        self.assertIn("KETTE 2 LÖST AUF", self.animate(view, 3, 0.5))        # Schild während der Animation …
-        self.assertNotIn("KETTE 2 LÖST AUF", self.finish(view))
-        self.assertIn("KETTE (2)", self.texts(view))                         # … das Glied bleibt, rot, bis zum Schluss
+        shield = "Kette 2 löst auf"                                           # steht auch im Schritt-Text, daher zählen
+        self.assertEqual(self.animate(view, 3, 0.5).count(shield), 2)        # Schild während der Animation …
+        self.assertEqual(self.finish(view).count(shield), 1)
+        self.assertIn("Kette, 2 Glieder", self.texts(view))                 # … das Glied bleibt, rot, bis zum Schluss
         self.assertEqual(len(ovals(dv.RESOLVING)), 1)
         view.manual(4, False)
-        self.assertIn("KETTE (1)", self.texts(view))                         # Glied 2 ist weg
+        self.assertIn("Kette, 1 Glied", self.texts(view))                         # Glied 2 ist weg
         self.assertEqual(len(ovals(dv.RESOLVING)), 1)
         view.manual(5, False)
-        self.assertFalse([t for t in self.texts(view) if t.startswith("KETTE (")])        # Kette zu Ende
+        self.assertFalse([t for t in self.texts(view) if t.startswith("Kette,")])        # Kette zu Ende
 
     def test_event_shields_only_while_the_step_runs(self):
-        for entry_, shield in ((act(49, 5, 0, 0, cost=1), "KOSTEN"), (act(23, 5, 0, 0), "ZIEL"),
-                               (act(12, 5, 0, 0), "NEGIERT"), (act(20, 5, 0, 0), "ZERSTÖRT"),
-                               (act(10, 5, 0, 0, rc=1, zt=1), "ANGRIFF")):
+        for entry_, shield in ((act(49, 5, 0, 0, cost=1), "Kosten"), (act(23, 5, 0, 0), "Ziel"),
+                               (act(12, 5, 0, 0), "Negiert"), (act(20, 5, 0, 0), "Zerstört"),
+                               (act(10, 5, 0, 0, rc=1, zt=1), "Angriff")):
             with self.subTest(shield):
                 view = self.view(self.logged([entry_], cards=(row(1, 0, 5), row(2, 0, 1, team=1))),
                                  passcodes={5: "5", 1: "1"})
@@ -679,7 +680,7 @@ class AnimationTest(unittest.TestCase):
     def test_card_not_in_the_picture_gives_only_text(self):
         view = self.view(self.logged([act(23, 999, 1, 0)]))
         self.assertEqual(view.steps[1].text, "eine Karte wird zum Ziel")
-        self.assertNotIn("ZIEL", self.animate(view, 1, 0.5))
+        self.assertNotIn("Ziel", self.animate(view, 1, 0.5))
         self.assertIn("eine Karte wird zum Ziel", self.finish(view))
 
     def test_old_replay_keeps_the_trackers_chain_and_has_no_marks(self):

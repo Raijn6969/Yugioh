@@ -31,8 +31,9 @@ def _wheel_all(event) -> Optional[str]:
 def bind_wheel(canvas: tk.Canvas) -> None:
     """Mausrad über dem Canvas (auch über seinen Kindern) scrollt ihn – ein gemeinsames Binding für alle."""
     canvas.wheel_scroll = True
-    if not getattr(canvas.winfo_toplevel(), "wheel_bound", False):
-        canvas.winfo_toplevel().wheel_bound = True
+    root = canvas._root()
+    if not getattr(root, "wheel_bound", False):  # einmal je Programm, nicht je Fenster (würde sich sonst sammeln)
+        root.wheel_bound = True
         canvas.bind_all("<MouseWheel>", _wheel_all, add="+")
 
 

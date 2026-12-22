@@ -14,8 +14,7 @@ from PIL import ImageTk
 
 import win_api
 from rounded_button import render_body
-from window_style import (GOLD_HOVER, GOOD, LINE, MUTED, PANEL, TEXT, ClickOutside, apply_frame,
-                          no_activate)
+from window_style import (GOOD, HIGHLIGHT, LINE, MUTED, PANEL, TEXT, ClickOutside, apply_frame, no_activate)
 
 RADIUS = 6
 
@@ -31,7 +30,7 @@ class DarkMenu:
         self.window: Optional[tk.Toplevel] = None
 
     # ── tk.Menu-kompatibel ──
-    def add_command(self, label: str, command: Callable, hover: str = GOLD_HOVER):
+    def add_command(self, label: str, command: Callable, hover: str = HIGHLIGHT):
         self.items.append({"label": label, "command": command, "hover": hover})
 
     def add_label(self, label: str):
@@ -136,7 +135,7 @@ class DarkMenu:
                         fill=MUTED if disabled else TEXT)
         if disabled:
             return
-        color = item.get("hover", GOLD_HOVER)
+        color = item.get("hover", HIGHLIGHT)
         key = (color, width, height)
         if key not in self._images:
             self._images[key] = ImageTk.PhotoImage(render_body(width, height, RADIUS, color, color, PANEL), master=row)

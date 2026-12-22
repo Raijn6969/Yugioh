@@ -162,7 +162,7 @@ class OverlayTest(unittest.TestCase):
         db.history.return_value = []
         db.deck_win_stats.return_value = db.matches.return_value = db.opponent_stats.return_value = []
         db.win_stats.return_value = winrate_panel.WinStats()
-        db.replay_starts_by_match.return_value = {}
+        db.replay_starts_by_match.return_value, db.unconfirmed_dids.return_value = {}, set()
 
         def widest():
             sizes = []
