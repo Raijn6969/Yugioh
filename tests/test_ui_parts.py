@@ -1,6 +1,7 @@
 """Bausteine der Kartenwand: Zeilen, Kartenraster, Umschalter, Bewegung, Bilder im Hintergrund."""
 import os
 import tempfile
+import threading
 import time
 import tkinter as tk
 import unittest
@@ -66,6 +67,26 @@ class WidgetTest(unittest.TestCase):
         wall._set_hover(None)
         self.pump(0.3)
         self.assertEqual(item.lift, 0.0)
+
+    def test_wall_loads_the_pictures_of_a_deck_shown_during_a_download(self):
+        started, go, folder = [], threading.Event(), tempfile.mkdtemp()
+
+        def download(passcodes, folder):
+            started.append(list(passcodes))
+            go.wait(5)
+            if "2" in passcodes:  # "1" gibt es nicht (oder kein Internet)
+                Image.new("RGB", (58, 85), "red").save(os.path.join(folder, "2.jpg"))
+        with mock.patch.object(card_images, "download", download):
+            wall = CardWall(self.root, 1.0, lambda key: None, folder)
+            self.addCleanup(wall.close)
+            wall.set_cards([WallCard("1", "Ash", 1, "", None, "Ash")])
+            wall.set_cards([WallCard("1", "Ash", 1, "", None, "Ash"), WallCard("2", "Droll", 1, "", None, "Droll")])
+            go.set()
+            for _ in range(40):
+                wall.poll()
+                self.pump(0.02)
+        self.assertEqual(started, [["1"], ["2"]])  # nachgeholt, danach keine Schleife
+        self.assertIn(("2", wall.size), wall._pictures)
 
     def test_a_new_number_ends_the_running_count(self):
         hero = Hero(self.root, 1.0)

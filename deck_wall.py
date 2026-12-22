@@ -11,7 +11,7 @@ import os
 import queue
 import threading
 import tkinter as tk
-from typing import Callable, Dict, List, NamedTuple, Optional, Sequence
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set
 
 from PIL import Image, ImageTk
 
@@ -112,6 +112,8 @@ class CardWall(tk.Frame):
         self._stop = threading.Event()
         self.download: Optional[threading.Thread] = None
         self._downloaded = threading.Event()
+        self._loading = False                          # Bilder werden geladen, poll() hat das Ende noch nicht gesehen
+        self._tried: Set[str] = set()                  # für dieses Deck schon versucht: ohne Internet keine Schleife
         self._width = 0
         self._hover: Optional[_Item] = None
         self._tip = self._tip_job = None
@@ -132,6 +134,8 @@ class CardWall(tk.Frame):
             self._create(item)
         self.canvas.yview_moveto(0)
         self._layout(animate=False)
+        if not self._loading:  # sonst laufen die Bilder des vorigen Decks noch: nicht doppelt holen
+            self._tried = set()
         self._load_missing()
         self._start_pictures()
         if deal and motion.enabled():
@@ -376,11 +380,14 @@ class CardWall(tk.Frame):
             threading.Thread(target=_prepare, args=(jobs, self._queue, self._stop), daemon=True).start()
 
     def _load_missing(self) -> None:
-        """Fehlende Kartenbilder einmal im Hintergrund laden; poll() zeigt sie danach."""
-        missing = [i.card.key for i in self.items if i.card.key.isdigit()
+        """Fehlende Kartenbilder einmal im Hintergrund laden; poll() zeigt sie danach und holt die eines inzwischen
+        gezeigten anderen Decks nach."""
+        missing = [i.card.key for i in self.items if i.card.key.isdigit() and i.card.key not in self._tried
                    and not os.path.exists(card_images.image_path(i.card.key, self.folder))]
-        if not missing or (self.download is not None and self.download.is_alive()):
+        if not missing or self._loading:
             return
+        self._loading = True
+        self._tried.update(missing)
         self._downloaded = threading.Event()
         self.download = threading.Thread(target=_download, args=(missing, self.folder, self._downloaded), daemon=True)
         self.download.start()
@@ -388,6 +395,8 @@ class CardWall(tk.Frame):
     def poll(self) -> None:
         if self._downloaded.is_set():
             self._downloaded.clear()
+            self._loading = False
+            self._load_missing()
             self._start_pictures()
         for _ in range(ART_PER_TICK):
             try:
