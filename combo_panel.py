@@ -31,7 +31,7 @@ from ui_parts import EDGE_PAD, ScrollFrame, Segment, Skeleton, add_tip, card_tip
 from window_style import (BAD, BG, GOOD, INFO, MUTED, PANEL, SIZE_HEAD, SIZE_SMALL, SIZE_TEXT, TEXT, WARN,
                           font)
 
-POLL_MS = 100
+POLL_MS = 15
 COLUMNS = 6             # Startkarten pro Reihe in der Detailansicht
 CARD_SIZE = (66, 96)    # Bildgröße bei 1080p: Starthand in der Detailansicht
 REFRESH = "\uE72C"      # Symbol "Aktualisieren"
@@ -148,6 +148,7 @@ class ComboPanel:
         self.only_playable = True
         self.visible: List[mdm_combos.ComboMatch] = []   # Combos der Liste (nach Filter)
         self.detail: Optional[mdm_combos.ComboMatch] = None
+        self._drawn_codes = 0                            # so viele Passcodes waren beim letzten Zeichnen bekannt
         self.passcodes: Dict[str, str] = {}              # {name_key: Passcode} der Startkarten
         self.grid: Optional[CardGrid] = None             # Startkarten der Detailansicht
         self._tip: Optional[tk.Toplevel] = None
@@ -286,9 +287,10 @@ class ComboPanel:
             return
         done, self._images_done = self._images_done, []
         if done:
-            for cache in (self.photos, self.small, self.step_photos):
-                cache.forget_missing()  # inzwischen geladen
-            if self.detail is not None and (self.detail.combo.mdm_id in done or "" in done):
+            missed = [cache.forget_missing() for cache in (self.photos, self.small, self.step_photos)]
+            if not any(missed) and len(self.passcodes) == self._drawn_codes:  # alle Bilder waren schon da
+                redraw = None
+            elif self.detail is not None and (self.detail.combo.mdm_id in done or "" in done):
                 redraw = self._draw_detail
             elif self.detail is None and "" in done and self.sets:  # Startkarten der Liste sind da
                 redraw = self.render
@@ -329,6 +331,7 @@ class ComboPanel:
     # ── Anzeige ──
     def _clear(self) -> None:
         self._hide_tip()
+        self._drawn_codes = len(self.passcodes)  # kommen Karten dazu, fehlen in dieser Zeichnung ihre Bilder
         for frame in (self.inner, self.bar):
             for child in frame.winfo_children():
                 child.destroy()

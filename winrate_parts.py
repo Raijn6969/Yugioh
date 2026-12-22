@@ -7,14 +7,14 @@ import tkinter as tk
 from typing import Callable, List, NamedTuple, Optional, Sequence, Tuple
 
 import motion
-from card_list import clip_lines, shared_font
+from card_list import clip_lines
 from card_stats import MatchEntry, WinStats
 from history_panel import FEW_MATCHES, when
 from match_history import DRAW, WIN
 from rounded_button import shared_body
 from ui_parts import Meter, card_tip
 from window_style import (BAD, BG, GOOD, INK, LINE, MUTED, PANEL, RADIUS, SIZE_HUGE, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE,
-                          TEXT, WARN, font)
+                          TEXT, WARN, font, shared_font)
 
 RESULTS = 18        # so viele Kästchen in der Reihe der letzten Ergebnisse
 
@@ -215,8 +215,8 @@ class TrendChart(tk.Canvas):
         left, right, top, bottom = int(34 * s), int(46 * s), int(8 * s), int(22 * s)
         return left, top, width - left - right, int(self.cget("height")) - top - bottom
 
-    def _xy(self, index: int) -> Tuple[float, float]:
-        left, top, w, h = self._geometry()
+    def _xy(self, index: int, geometry: tuple) -> Tuple[float, float]:
+        left, top, w, h = geometry
         rate = min(self.high, max(self.low, self.points[index][1]))
         return left + w * index / max(1, len(self.points) - 1), top + h * (self.high - rate) / (self.high - self.low)
 
@@ -234,7 +234,7 @@ class TrendChart(tk.Canvas):
         self.create_text(left, top + h + int(5 * s), text="Winrate im Verlauf, links das älteste Match", anchor="nw",
                          fill=MUTED, font=small)
         count = max(2, round(len(self.points) * self._part))
-        coords = [v for i in range(min(count, len(self.points))) for v in self._xy(i)]
+        coords = [v for i in range(min(count, len(self.points))) for v in self._xy(i, (left, top, w, h))]
         if len(coords) >= 4:
             self.create_line(*coords, fill=TEXT, width=2, capstyle=tk.ROUND, joinstyle=tk.ROUND)
         x, y = coords[-2:]
@@ -252,7 +252,7 @@ class TrendChart(tk.Canvas):
         left, top, w, h = self._geometry()
         i = min(len(self.points) - 1, max(0, round((event.x - left) / max(1, w) * (len(self.points) - 1))))
         match, rate = self.points[i]
-        x, y = self._xy(i)
+        x, y = self._xy(i, (left, top, w, h))
         r = int(4 * s)
         self.create_line(x, top, x, top + h, fill=MUTED, tags="hover")
         self.create_oval(x - r, y - r, x + r, y + r, fill=TEXT, outline=BG, width=2, tags="hover")
@@ -286,7 +286,8 @@ class Table(tk.Canvas):
         self.lines: List[Line] = []
         self._hover: Optional[int] = None
         self._tip = None
-        self.bind("<Configure>", lambda e: self._draw())
+        self._width = 0          # so breit wurde zuletzt gezeichnet
+        self.bind("<Configure>", lambda e: self._draw() if e.width != self._width else None)
         self.bind("<Motion>", self._on_motion)
         self.bind("<Leave>", lambda e: self._leave())
         self.bind("<Destroy>", lambda e: self._close_tip())
@@ -294,7 +295,8 @@ class Table(tk.Canvas):
     def show(self, lines: Sequence[Line]) -> None:
         self.lines = list(lines)
         self.config(height=(len(self.lines) + bool(self._head())) * int(self.ROW * self.s))
-        self._draw()
+        if self.winfo_width() > 1:  # sonst zeichnet <Configure>, sobald die Breite feststeht
+            self._draw()
 
     def _head(self) -> int:
         return int(self.ROW * self.s) if any(self.columns) else 0
@@ -302,7 +304,8 @@ class Table(tk.Canvas):
     def _draw(self) -> None:
         self.delete("all")
         s, row = self.s, int(self.ROW * self.s)
-        width = self.winfo_width() if self.winfo_width() > 1 else int(460 * s)
+        self._width = self.winfo_width()
+        width = self._width if self._width > 1 else int(460 * s)
         strong, small = font(SIZE_TEXT, s, bold=True), font(SIZE_SMALL, s)
         pad, count = int(6 * s), len(self.columns)
         right = [width - pad - (count - 1 - i) * self.column for i in range(count)]
@@ -349,4 +352,6 @@ class Table(tk.Canvas):
 
     def texts(self) -> List[str]:
         """Alle Texte (für Tests)."""
+        if not self.find_all():  # noch nicht angezeigt
+            self._draw()
         return [self.itemcget(i, "text") for i in self.find_all() if self.type(i) == "text"]

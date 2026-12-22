@@ -414,6 +414,31 @@ class ComboPanelTest(unittest.TestCase):
                           and self.canvas_types(self.canvases(f)[0]).count("oval")])
         panel.close()
 
+    def test_stored_images_appear_even_if_the_list_was_drawn_before_the_names_were_known(self):
+        import threading
+        from PIL import Image
+        gate, db = threading.Event(), make_db()
+
+        def ids_by_name(names):
+            gate.wait(5)
+            found = {n: [str(100000 + sum(map(ord, n)))] for n in names}
+            for (cid,) in found.values():
+                Image.new("RGB", (59, 86), "red").save(card_images.image_path(cid, self.folder))
+            return found
+        db.ids_by_name = ids_by_name
+        try:
+            panel = self.open(["Elfnote"], FakeSession(), db)
+            self.assertEqual(self.canvas_types(self.canvases(panel.inner)[0]).count("image"), 0)
+            gate.set()
+            end = time.time() + 3
+            while time.time() < end and "image" not in self.canvas_types(self.canvases(panel.inner)[0]):
+                self.root.update()
+                time.sleep(0.02)
+            self.assertEqual(self.canvas_types(self.canvases(panel.inner)[0]).count("image"), 1)
+        finally:
+            gate.set()
+            panel.close()
+
     def test_list_appears_before_the_images_and_is_redrawn(self):
         import threading
         session = ImageSession()
@@ -545,7 +570,7 @@ class ComboPanelTest(unittest.TestCase):
             panel._thread.join(5)  # der Worker ist mit den Bildern der Liste fertig
             session.ready = True
             panel.show_combo(0)
-            self.root.update()
+            self.root.update_idletasks()  # ohne Ereignisse: Bilder kommen sonst schon in dieser Runde
             first = self.canvases(panel.inner)[0]
             self.assertEqual(self.canvas_types(first).count("image"), 0)  # sofort mit Platzhaltern
             self.assertEqual(len(panel._image_threads), 1)

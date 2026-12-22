@@ -23,7 +23,7 @@ from ui_parts import EDGE_PAD, Meter, Segment, Skeleton, Strip, add_tip, card_ti
 from window_style import (BAD, BG, EDGE, GOOD, INFO, MUTED, PANEL, RAIL, SIZE_NUM, SIZE_SMALL, SIZE_TITLE, TEXT, WARN,
                           font)
 
-POLL_MS = 100
+POLL_MS = 15
 COLUMNS = 7             # Karten pro Reihe
 CARD_SIZE = (61, 89)    # Bildgröße bei 1080p (Seitenverhältnis wie die Karten)
 REFRESH = "\uE72C"      # Symbol "Aktualisieren"

@@ -21,6 +21,7 @@ import threading
 import time
 import tkinter as tk
 import traceback
+from contextlib import nullcontext
 from collections import Counter
 from types import SimpleNamespace
 import tkinter.font as tkfont
@@ -1110,10 +1111,12 @@ class ExtrasPanel:
         self.starter_kpi.set_on(False)
         self.handtrap_kpi.set_on(False)
         entries = self.analysis.entries("Main") + self.analysis.entries("Extra")
-        self.wall.set_cards([self._wall_card(entry) for entry in entries], deal=deal)
+        with self.stats_db.one_connection() if self.stats_db is not None else nullcontext():
+            cards = [self._wall_card(entry) for entry in entries]
+            self._show_deck_winrate()
+        self.wall.set_cards(cards, deal=deal)
         self._show_strip(slide=False)
         self._show_summary()
-        self._show_deck_winrate()
 
     def _wall_card(self, entry: DeckEntry) -> WallCard:
         if entry.zone == "Extra":

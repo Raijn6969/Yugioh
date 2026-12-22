@@ -11,7 +11,6 @@ import os
 import queue
 import threading
 import tkinter as tk
-import tkinter.font as tkfont
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence
 
 from PIL import Image, ImageTk
@@ -22,7 +21,7 @@ from dark_scrollbar import DarkScrollbar, bind_wheel
 from debug_log import dlog
 from rounded_button import shared_body
 from window_style import (BG, EDGE, GOOD, HAND, HIGHLIGHT, INK, MUTED, PANEL, RADIUS, RADIUS_BIG, SIZE_NUM,
-                          SIZE_SMALL, SIZE_TEXT, TEXT, TRACK, WARN, font, show_tip)
+                          SIZE_SMALL, SIZE_TEXT, TEXT, TRACK, WARN, font, show_tip, shared_font)
 
 COLUMNS = 7
 CARD = (55, 80)            # Kartengröße bei 1080p
@@ -34,7 +33,7 @@ TAG_HEIGHT = 17
 LIFT = 4                   # so weit hebt sich eine Karte
 DIM_STEPS = 3              # Zwischenstufen beim Abblenden
 DIM = 0.8                  # so viel Hintergrund steckt in einer abgeblendeten Karte
-ART_PER_TICK = 10          # Bilder, die poll() je Aufruf übernimmt (PhotoImage nur im Tk-Thread)
+ART_PER_TICK = 25          # Bilder, die poll() je Aufruf übernimmt (PhotoImage nur im Tk-Thread)
 TIP_DELAY_MS = 250
 
 ROLE_STYLE = {"starter": ("Starter", GOOD), "handtrap": ("Handtrap", HAND), "both": ("Beides", TEXT),
@@ -65,14 +64,14 @@ class _Item:
 
 def _prepare(jobs: list, out: "queue.Queue", stop: threading.Event) -> None:
     """Hintergrund-Thread (nur PIL, kein Tk, kein Verweis aufs Fenster): lädt und verkleinert die Bilder."""
-    for key, path, size in jobs:
+    for key, folder, size in jobs:
         if stop.is_set():
             return
-        try:
-            with Image.open(path) as image:
-                out.put(((key, size), image.convert("RGB").resize(size, Image.LANCZOS)))
-        except Exception as e:  # ein kaputtes Bild darf die übrigen nicht aufhalten
-            dlog(f"[DECK-FENSTER] Kartenbild {key} nicht vorbereitet: {e}")
+        image = card_images.load_resized(key, size, folder)
+        if image is not None:
+            out.put(((key, size), image))
+        else:  # ein kaputtes Bild darf die übrigen nicht aufhalten
+            dlog(f"[DECK-FENSTER] Kartenbild {key} nicht vorbereitet")
 
 
 def _download(passcodes: List[str], folder: str, done: threading.Event) -> None:
@@ -372,7 +371,7 @@ class CardWall(tk.Frame):
             size = self.extra_size if item.card.extra else self.size
             path = card_images.image_path(item.card.key, self.folder)
             if item.card.key.isdigit() and (item.card.key, size) not in self._pictures and os.path.exists(path):
-                jobs.append((item.card.key, path, size))
+                jobs.append((item.card.key, self.folder, size))
         if jobs:
             threading.Thread(target=_prepare, args=(jobs, self._queue, self._stop), daemon=True).start()
 
@@ -437,7 +436,7 @@ class CardWall(tk.Frame):
         item = self._hover
         if item is None or not self.canvas.winfo_viewable():
             return
-        width = tkfont.Font(root=self, font=self.font_strong).measure(item.card.tip) + int(18 * self.s)
+        width = shared_font(self, self.font_strong).measure(item.card.tip) + int(18 * self.s)
         x = self.canvas.winfo_rootx() + int(item.x)
         x = min(x, self.winfo_toplevel().winfo_rootx() + self.winfo_toplevel().winfo_width() - width)
         y = self.canvas.winfo_rooty() + int(item.y - self.canvas.canvasy(0) - 30 * self.s)

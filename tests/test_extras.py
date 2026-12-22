@@ -476,6 +476,22 @@ def make_scan(main_names, extra_names=(), signatures=None):
     return deck_export.DeckScan(FRAME, zones, cards, signatures or {})
 
 
+class OneConnectionTest(unittest.TestCase):
+    def test_block_opens_the_file_once_saves_and_closes(self):
+        path = os.path.join(tempfile.mkdtemp(), "stats.db")
+        db = CardStatsDB(path, fetch=lambda ids: {}, base_path=None)
+        with mock.patch.object(db, "_open", wraps=db._open) as opened:
+            with db.one_connection():
+                db.set_starter("1", True)
+                with db.one_connection():
+                    self.assertTrue(db.starter("1").starter)
+                self.assertFalse(db.handtrap("1").handtrap)
+            self.assertEqual(opened.call_count, 1)
+            self.assertTrue(db.starter("1").starter)  # gespeichert, danach wieder eigene Verbindungen
+            self.assertEqual(opened.call_count, 2)
+        os.remove(path)  # unter Windows nur möglich, wenn keine Verbindung offen blieb
+
+
 class RenameDecksTest(unittest.TestCase):
     def test_old_names_follow_the_new_rule_once_with_a_backup(self):
         path = os.path.join(tempfile.mkdtemp(), "stats.db")
@@ -1035,7 +1051,7 @@ class ExtrasPanelTest(unittest.TestCase):
         Image.new("RGB", (268, 391), (0, 0, 255)).save(good)
         out = queue.Queue()
         with mock.patch.object(deck_wall, "dlog") as log:
-            deck_wall._prepare([("1", "fehlt.jpg", (55, 80)), ("2", good, (55, 80))], out, threading.Event())
+            deck_wall._prepare([("1", self.images, (55, 80)), ("2", self.images, (55, 80))], out, threading.Event())
         ident, image = out.get_nowait()
         self.assertEqual((ident, image.size), (("2", (55, 80)), (55, 80)))
         self.assertIn("Kartenbild 1", log.call_args.args[0])
@@ -1090,6 +1106,19 @@ class ExtrasPanelTest(unittest.TestCase):
         rail._on_leave(None)
         self.pump(0.4)
         self.assertEqual(int(rail.cget("width")), rail.closed_width)
+
+    def test_rail_opens_again_after_a_click_when_the_mouse_moves_on(self):
+        rail = self.panel.rail
+        rail._set_hover("Verlauf")
+        rail._collapse()  # wie beim Klick; die Maus bleibt auf der Leiste
+        rail._set_hover("Verlauf")
+        self.assertIsNone(rail._open_job)
+        rail._set_hover("Winrate")
+        end = time.time() + 2
+        while rail._open < 1 and time.time() < end:
+            self.root.update()
+            time.sleep(0.01)
+        self.assertEqual(int(rail.cget("width")), rail.open_width)
 
     def test_combos_need_a_scan_and_replace_staples(self):
         import mdm_combos

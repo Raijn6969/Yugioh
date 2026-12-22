@@ -11,11 +11,11 @@ import tkinter as tk
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 import motion
-from card_list import clip_lines, shared_font
+from card_list import clip_lines
 from dark_scrollbar import DarkScrollbar, bind_wheel
 from rounded_button import shared_body
 from window_style import (HIGHLIGHT, INK, MUTED, PANEL, RADIUS, RADIUS_BIG, SIZE_SMALL, SIZE_TEXT, TEXT, TRACK,
-                          font)
+                          font, shared_font)
 
 LIFT = 4           # so weit hebt sich eine Karte unter der Maus
 LINE = 17          # Höhe eines Schilds bzw. einer Zeile
@@ -64,7 +64,8 @@ class CardGrid:
         self.canvas.bind("<Button-1>", lambda e: self._click(self._at(e), "on_click"))
         self.canvas.bind("<Button-3>", lambda e: self._click(self._at(e), "on_right_click"))
         self._tweens: Dict[object, motion.Tween] = {}
-        self._width = 0
+        self._width = self.height = 0
+        self._waiting = False                  # Inhalt da, aber noch keine Breite: <Configure> zeichnet
         self.clear()
 
     # ── Inhalt ──
@@ -111,7 +112,7 @@ class CardGrid:
         if event.width != self._width:
             self._draw()
 
-    def _draw(self, bars: float = 1.0) -> None:
+    def _draw(self, bars: float = 1.0, now: bool = False) -> None:
         for tween in self._tweens.values():
             tween.cancel()
         self._tweens.clear()
@@ -122,6 +123,9 @@ class CardGrid:
         self._bars: List[tuple] = []           # (Element, x, y, Breite, Anteil)
         self._lift: Dict[int, float] = {}
         self._width = c.winfo_width()
+        self._waiting = self._width <= 1 and not now
+        if self._waiting:
+            return
         width = self._width if self._width > 1 else int(DEFAULT_WIDTH * s)
         w, h = self.photos.size
         gap = (width - self.columns * w) / max(1, self.columns - 1)
@@ -263,5 +267,7 @@ class CardGrid:
 
     # ── Für Tests / Prüfung ──
     def texts(self) -> List[str]:
+        if self._waiting:
+            self._draw(now=True)
         return [self.canvas.itemcget(item, "text") for item in self.canvas.find_all()
                 if self.canvas.type(item) == "text"]

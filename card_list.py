@@ -4,13 +4,12 @@ Jede Zeile ist eine Zeichenfläche; unter der Maus hellt sie weich auf, gewählt
 """
 
 import tkinter as tk
-import tkinter.font as tkfont
 from typing import Callable, List, NamedTuple, Optional, Sequence, Tuple
 
 import motion
 from rounded_button import RoundedButton, shared_body
 from window_style import (BG, HIGHLIGHT, INK, LINE, MUTED, PANEL, RADIUS, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, WARN,
-                          font)
+                          font, shared_font)
 
 ROW_CARD = (38, 55)     # Kartenbild in einer Zeile
 FAN_STEP = 12           # Versatz aufgefächerter Bilder
@@ -49,18 +48,12 @@ def clip_lines(text: str, width: int, lines: int, measure: Callable[[str], int])
         result = result[:lines - 1] + [" ".join(result[lines - 1:])]
     for i, line in enumerate(result):
         if measure(line) > width:
-            while line and measure(line + "…") > width:
-                line = line[:-1]
-            result[i] = line.rstrip() + "…"
+            fits, too_long = 0, len(line)  # halbieren statt Zeichen für Zeichen kürzen
+            while too_long - fits > 1:
+                middle = (fits + too_long) // 2
+                fits, too_long = (middle, too_long) if measure(line[:middle] + "…") <= width else (fits, middle)
+            result[i] = line[:fits].rstrip() + "…"
     return "\n".join(result)
-
-
-def shared_font(widget: tk.Misc, spec: tuple) -> tkfont.Font:
-    """Tk-Schrift zum Messen; je Schrift nur einmal angelegt (kostet sonst bei jeder Zeile Zeit)."""
-    fonts = widget._root().__dict__.setdefault("_measure_fonts", {})
-    if spec not in fonts:
-        fonts[spec] = tkfont.Font(root=widget, font=spec)
-    return fonts[spec]
 
 
 class CardRow(tk.Canvas):
@@ -80,7 +73,8 @@ class CardRow(tk.Canvas):
         if row.action is not None:
             self.button = RoundedButton(self, text=row.action[0], command=row.action[1], role="neutral",
                                         font=self.strong, padx=int(10 * scale), pady=int(4 * scale))
-        self.bind("<Configure>", lambda e: self.draw())
+        self._width = 0
+        self.bind("<Configure>", lambda e: self.draw() if e.width != self._width else None)
         if command:
             self.bind("<Button-1>", lambda e: self.command())
             self.bind("<Enter>", lambda e: self._set_hover(True))
@@ -112,7 +106,8 @@ class CardRow(tk.Canvas):
     def draw(self) -> None:
         self.delete("all")
         s, row = self.s, self.row
-        width = self.winfo_width() if self.winfo_width() > 1 else int(460 * s)
+        self._width = self.winfo_width()
+        width = self._width if self._width > 1 else int(460 * s)
         h = int(self.cget("height")) - 1 - 2 * int(PAD_Y * s)
         w = self.photos.size[0] if self.photos else 0
         x, pad = int(PAD_X * s), int(PAD_Y * s)
@@ -159,11 +154,11 @@ class CardRow(tk.Canvas):
         star = int(18 * s) if row.star else 0
         title = clip_lines(row.title, room - star, 1, strong.measure)
         body = clip_lines(row.text, room, row.text_lines, small.measure) if row.text else ""
-        blocks: List[tuple] = [(title, TEXT, self.strong, strong.metrics("linespace"))]
+        blocks: List[tuple] = [(title, TEXT, self.strong, strong.linespace)]
         if body:
-            blocks.append((body, MUTED, self.small, small.metrics("linespace") * (body.count("\n") + 1)))
+            blocks.append((body, MUTED, self.small, small.linespace * (body.count("\n") + 1)))
         if row.warn:
-            blocks.append((clip_lines(row.warn, room, 1, small.measure), WARN, self.small, small.metrics("linespace")))
+            blocks.append((clip_lines(row.warn, room, 1, small.measure), WARN, self.small, small.linespace))
         y = pad + (h - sum(b[3] for b in blocks)) // 2
         for i, (text, color, text_font, height) in enumerate(blocks):
             self.create_text(x, y, text=text, fill=color, font=text_font, anchor="nw")

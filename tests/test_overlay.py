@@ -436,7 +436,7 @@ class OverlayTest(unittest.TestCase):
                 self.finish_cb(scan=scan, error="")
 
         from card_stats import HandtrapInfo, StarterInfo
-        stats = mock.Mock()
+        stats = mock.MagicMock()
         stats.ensure.return_value = 0
         stats.info.return_value = None
         stats.deck_name.return_value = "Testdeck"

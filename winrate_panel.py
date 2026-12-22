@@ -241,17 +241,18 @@ class WinratePanel:
         self.period_segment.set(self.period)
         since = period_start(self.period)
         try:
-            self._decks = self.db.deck_win_stats(self.mode, since)
-            if self.selected not in {d.deck_name for d in self._decks}:
-                self.selected = None
-            stats = self.db.win_stats(self.selected, self.mode, since)
-            self._matches = self.db.matches(self.selected, self.mode, 1_000_000, since)  # Verlauf: ganzer Zeitraum
-            self._opponents = self.db.opponent_stats(self.selected, self.mode, since)
-            self._pending = self.db.unconfirmed_dids()
-            try:
-                self._replay_by_match = self.db.replay_starts_by_match()
-            except Exception:  # ältere Datenbank ohne Mitschnitte
-                self._replay_by_match = {}
+            with self.db.one_connection():
+                self._decks = self.db.deck_win_stats(self.mode, since)
+                if self.selected not in {d.deck_name for d in self._decks}:
+                    self.selected = None
+                stats = self.db.win_stats(self.selected, self.mode, since)
+                self._matches = self.db.matches(self.selected, self.mode, 1_000_000, since)  # ganzer Zeitraum
+                self._opponents = self.db.opponent_stats(self.selected, self.mode, since)
+                self._pending = self.db.unconfirmed_dids()
+                try:
+                    self._replay_by_match = self.db.replay_starts_by_match()
+                except Exception:  # ältere Datenbank ohne Mitschnitte
+                    self._replay_by_match = {}
         except Exception as e:  # Datenbank gesperrt/defekt → Fenster bleibt benutzbar
             self._info(f"Matches nicht lesbar: {e}", BAD)
             return

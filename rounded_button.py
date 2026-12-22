@@ -9,13 +9,12 @@ Unter der Maus blendet die Füllung weich über, beim Drücken wird der Knopf ei
 """
 
 import tkinter as tk
-import tkinter.font as tkfont
 
 from PIL import Image, ImageDraw, ImageTk
 
 import motion
 from window_style import (EDGE, MUTED, PANEL, RADIUS, ROLES, SIZE_SMALL, SIZE_TEXT, TEXT, font as window_font,
-                          icon_font)
+                          icon_font, shared_font)
 
 SUPERSAMPLE = 4  # Zeichen-Vergrößerung für glatte Rundungen
 SHARED_MAX = 400  # so viele verschiedene Körper (Größe/Farbe) hält der gemeinsame Zwischenspeicher je Fenster-Wurzel
@@ -158,9 +157,9 @@ class RoundedButton(tk.Label):
             if danger:
                 fg = motion.mix(fg, "#ffffff", glow)
 
-        font = tkfont.Font(font=super().cget("font"))
+        font = shared_font(self, super().cget("font"))
         width = max(self._min_width, font.measure(self._opts["text"]) + 2 * self._padx)
-        height = font.metrics("linespace") + 2 * self._pady
+        height = font.linespace + 2 * self._pady
         self._image = shared_body(self, width, height, self._radius, fill, border, self._background,
                                   int(self._pressed))
         super().configure(image=self._image, text=self._opts["text"], fg=fg,

@@ -25,6 +25,10 @@ PARALLEL = 4   # Bilder gleichzeitig
 JPEG_START = bytes([0xFF, 0xD8])
 
 
+READY_MAX = 800  # verkleinerte Bilder im Speicher (6–35 KB je Bild, zusammen höchstens rund 25 MB)
+_ready: Dict[tuple, object] = {}  # (Pfad, Größe) → verkleinertes Bild, für alle Ansichten gemeinsam
+
+
 def image_path(passcode: str, folder: str = FOLDER) -> str:
     return os.path.join(folder, f"{passcode}.jpg")
 
@@ -98,12 +102,26 @@ def download(passcodes: Iterable[str], session=None, folder: str = FOLDER) -> in
 
 
 def load_resized(passcode: str, size: Tuple[int, int], folder: str = FOLDER):
-    """Gespeichertes Bild verkleinert (PIL) oder None."""
+    """Gespeichertes Bild verkleinert (PIL) oder None. Nicht verändern: Das Bild bleibt für die nächste Ansicht."""
+    ready = ready_image(passcode, size, folder)
+    if ready is not None:
+        return ready
+    path = image_path(passcode, folder)
     try:
-        with Image.open(image_path(passcode, folder)) as image:
-            return image.convert("RGB").resize(size, Image.LANCZOS)
+        with Image.open(path) as image:
+            image.draft("RGB", (size[0] * 2, size[1] * 2))  # JPEG gleich kleiner entpacken, wo es ohne Verlust reicht
+            resized = image.convert("RGB").resize(size, Image.LANCZOS)
     except (OSError, ValueError):
         return None
+    if len(_ready) >= READY_MAX:
+        _ready.clear()
+    _ready[path, tuple(size)] = resized
+    return resized
+
+
+def ready_image(passcode: str, size: Tuple[int, int], folder: str = FOLDER):
+    """Schon einmal verkleinertes Bild (PIL) oder None – ohne Zugriff auf die Platte."""
+    return _ready.get((image_path(passcode, folder), tuple(size)))
 
 
 class PhotoCache:
@@ -140,9 +158,13 @@ class PhotoCache:
         self._photos.pop(passcode, None)
         self._prepared[passcode] = image
 
-    def forget_missing(self) -> None:
-        """Bilder, die noch fehlten, beim nächsten get() erneut von der Platte lesen (inzwischen geladen)."""
-        self._photos = {k: v for k, v in self._photos.items() if v is not None}
+    def forget_missing(self) -> bool:
+        """Bilder, die noch fehlten, beim nächsten get() erneut von der Platte lesen (inzwischen geladen).
+        Returns: Fehlte überhaupt eins? Sonst muss nichts neu gezeichnet werden."""
+        found = {k: v for k, v in self._photos.items() if v is not None}
+        missed = len(found) < len(self._photos)
+        self._photos = found
+        return missed
 
     def missing(self, passcodes) -> list:
         """Passcodes ohne gespeichertes Bild."""
@@ -174,7 +196,8 @@ class PictureLoader:
     """Lädt und verkleinert Bilder im Hintergrund für einen oder mehrere PhotoCaches (die lesen dann nie selbst von
     der Platte). on_ready() läuft im Tk-Thread, sobald neue Bilder da sind."""
 
-    POLL_MS = 60
+    POLL_MS = 15
+    DRAW_MS = 120  # höchstens so oft on_ready, solange noch Bilder kommen (jedes Mal wird neu gezeichnet)
 
     def __init__(self, widget, caches: list, on_ready):
         self.widget, self.caches, self.on_ready = widget, caches, on_ready
@@ -182,15 +205,25 @@ class PictureLoader:
         self._asked: set = set()
         self._running = 0
         self._job = None
+        self._fresh = False
+        self._drawn = 0.0
         for cache in caches:
             cache.lazy = True
 
     def want(self, passcodes: Iterable[Optional[str]]) -> None:
-        """Diese Bilder besorgen (schon verlangte werden übersprungen)."""
+        """Diese Bilder besorgen (schon verlangte werden übersprungen). Vor dem Zeichnen aufrufen."""
         todo = [p for p in dict.fromkeys(passcodes) if p and p not in self._asked]
         if not todo:
             return
         self._asked.update(todo)
+        for code in list(todo):  # in einer anderen Ansicht schon gezeigt: sofort da, ohne zweites Zeichnen
+            images = [ready_image(code, cache.size, cache.folder) for cache in self.caches]
+            if None not in images:
+                todo.remove(code)
+                for cache, image in zip(self.caches, images):
+                    cache.accept(code, image)
+        if not todo:
+            return
         self._running += 1
         threading.Thread(target=_fetch, daemon=True, args=(
             todo, [cache.size for cache in self.caches], self.caches[0].folder, self._out)).start()
@@ -199,7 +232,6 @@ class PictureLoader:
 
     def _poll(self) -> None:
         self._job = None
-        fresh = False
         while not self._out.empty():
             item = self._out.get()
             if item is None:
@@ -207,11 +239,13 @@ class PictureLoader:
                 continue
             for cache, image in zip(self.caches, item[1]):
                 cache.accept(item[0], image)
-            fresh = True
+            self._fresh = True
         if self._running:
             self._job = self.widget.after(self.POLL_MS, self._poll)
-        if fresh:
+        if self._fresh and (not self._running or time.monotonic() - self._drawn > self.DRAW_MS / 1000):
+            self._fresh = False
             self.on_ready()
+            self._drawn = time.monotonic()
 
     def close(self) -> None:
         if self._job is not None:

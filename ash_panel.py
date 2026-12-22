@@ -28,7 +28,7 @@ from ui_parts import EDGE_PAD, ScrollFrame, Skeleton
 from window_style import (BAD, BG, EDGE, GOOD, HIGHLIGHT, MUTED, PANEL, RADIUS, SIZE_SMALL, SIZE_TEXT, TEXT,
                           TRACK, WARN, font)
 
-POLL_MS = 100
+POLL_MS = 15
 CARD_SIZE = (61, 89)   # getroffene Karten
 COLUMNS = 7
 MAX_CARDS = 14         # zwei Reihen
@@ -130,8 +130,8 @@ class AshPrioPanel:
         self.note = tk.StringVar(master=self.win, value="Wo eine Handtrap am meisten schadet")
         self.loader = card_images.PictureLoader(self.win, [self.photos, self.row_photos, self.picker_photos],
                                                 self._pictures_ready)
-        self._build()
         self.loader.want(PICTURES.values())
+        self._build()
         self.info_label.config(text="Lese die Ergebnisse der Factory…", fg=MUTED)
         self._thread = threading.Thread(target=self._load, daemon=True, name="ash-prio")
         self._thread.start()

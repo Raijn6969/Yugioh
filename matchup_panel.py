@@ -32,7 +32,7 @@ WORST_SIZE = (47, 68)   # Leiste unten
 MAX_THREATS = 35
 MAX_WORST = 4
 WORSE = 0.1     # so viel schlechter als sonst → rot
-POLL_MS = 50
+POLL_MS = 15
 IMAGES_LOADED = object()  # Meldung des Hintergrund-Threads: fehlende Bilder sind jetzt da
 
 

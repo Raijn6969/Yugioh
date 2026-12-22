@@ -21,7 +21,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 from urllib.request import pathname2url
 
@@ -342,6 +342,7 @@ class CardStatsDB:
         self._konami_names_cache: Optional[Dict[int, str]] = None
         self._konami_passcodes_cache: Optional[Dict[int, str]] = None
         self._names_cache: Optional[Dict[str, List[str]]] = None  # name_key → IDs (ids_by_name)
+        self._shared = threading.local()  # siehe one_connection
         try:
             self._create()
         except sqlite3.OperationalError:
@@ -374,19 +375,39 @@ class CardStatsDB:
             self._create()
 
     @contextmanager
+    def one_connection(self):
+        """In diesem Block teilen sich alle Abfragen dieses Threads eine Verbindung je Datei: Öffnen und Schema lesen
+        dauert länger als die Abfrage selbst. Nur für kurze Blöcke, die Datei bleibt so lange offen."""
+        shared = self._shared.__dict__
+        if "connections" in shared:  # verschachtelt: der äußere Block räumt auf
+            yield
+            return
+        shared["connections"] = {}
+        try:
+            yield
+        finally:
+            for con in shared.pop("connections").values():
+                con.close()
+
+    @contextmanager
     def _connect(self, base: bool = False):
+        shared = getattr(self._shared, "connections", None)
+        if shared is None:
+            with closing(self._open(base)) as con, con:  # Commit bzw. Rollback
+                yield con
+            return
+        if base not in shared:
+            shared[base] = self._open(base)
+        with shared[base] as con:
+            yield con
+
+    def _open(self, base: bool) -> sqlite3.Connection:
         # Eigene Verbindung pro Aufruf: Die Datenbank wird aus dem UI- und dem Lese-Thread benutzt.
         # Die Grunddatenbank nur lesend öffnen (liegt in der exe ggf. in einem schreibgeschützten Ordner).
         if base:
             uri = "file:" + pathname2url(os.path.abspath(self.base_path)) + "?mode=ro"
-            con = sqlite3.connect(uri, uri=True, timeout=5)
-        else:
-            con = sqlite3.connect(self.path, timeout=5)
-        try:
-            with con:  # Commit bzw. Rollback
-                yield con
-        finally:
-            con.close()
+            return sqlite3.connect(uri, uri=True, timeout=5)
+        return sqlite3.connect(self.path, timeout=5)
 
     def _sources(self):
         return [False, True] if self.base_path else [False]  # eigene Datei zuerst (neuere Daten)

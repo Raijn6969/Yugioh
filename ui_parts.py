@@ -5,7 +5,6 @@ Balken weich bewegen lassen; ohne Animation (motion) steht sofort der Endzustand
 """
 
 import tkinter as tk
-import tkinter.font as tkfont
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import motion
@@ -13,7 +12,7 @@ from dark_scrollbar import DarkScrollbar, bind_wheel
 from rounded_button import shared_body
 from window_style import (BG, EDGE, HIGHLIGHT, INK, LINE, MUTED, PANEL, RADIUS, RADIUS_BIG, RAIL,
                           SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, TRACK, allow_typing, font, icon_font,
-                          place_in_work_area, show_tip)
+                          place_in_work_area, shared_font, show_tip)
 
 TIP_DELAY_MS = 250
 EDGE_PAD = 15  # Rand der Ansichten rechts (links gibt ihn das Deck-Fenster vor)
@@ -91,7 +90,7 @@ class Segment(tk.Canvas):
     def set_options(self, options: Sequence[Tuple[object, str]]) -> None:
         """Beschriftungen neu setzen (z. B. mit Anzahl); die Auswahl bleibt."""
         self.labels = dict(options)
-        measure = tkfont.Font(root=self, font=self.tk_font).measure
+        measure = shared_font(self, self.tk_font).measure
         x, self._cells = 1, {}
         for key, label in self.labels.items():
             width = measure(label) + 2 * self.padx
@@ -248,7 +247,7 @@ class Rail(tk.Canvas):
 
     WIDTH, WIDE = 52, 150
     CELL, TILE = 43, 40
-    OPEN_DELAY_MS = 180
+    OPEN_DELAY_MS = 40  # nur gegen Flackern, wenn die Maus bloß darüber hinwegzieht
 
     def __init__(self, master: tk.Misc, items: Sequence[Optional[Tuple[str, str, Callable[[], None]]]],
                  scale: float = 1.0):
@@ -262,6 +261,10 @@ class Rail(tk.Canvas):
         self._hover: Optional[str] = None
         self._tween = self._width_tween = None
         self._open_job = None
+        self._height = 0
+        self._target = 0.0
+        self._open = 0.0  # 0 = nur Symbole, 1 = ganz aufgeklappt
+        self._images: Dict[str, object] = {}  # Tk-Bilder festhalten, sonst räumt Python sie weg
         y = int(14 * scale)
         for item in items:
             if item is None:
@@ -299,11 +302,17 @@ class Rail(tk.Canvas):
             down = end[0] >= start[0]
             self._mark = [start[0] + (end[0] - start[0]) * (trail if down else lead),
                           start[1] + (end[1] - start[1]) * (lead if down else trail)]
-            self._draw()
+            self._draw_mark()
 
+        self._mark = list(start)
+        self._draw()  # Beschriftungen einmal, danach bewegt sich nur die Marke
         self._tween = motion.tween(self, motion.STANDARD + 60, step)
 
     def _on_configure(self, event) -> None:
+        if event.height == self._height:  # klappt nur auf oder zu
+            self._draw_edge()
+            return
+        self._height = event.height
         last = self.items[self._last]
         bottom = max(self.min_height - int(self.CELL * self.s), event.height - int(54 * self.s))
         if bottom != last.y:
@@ -325,10 +334,12 @@ class Rail(tk.Canvas):
         if name != self._hover:
             self._hover = name
             self._draw()
+            if name is not None and self._target == 0.0:  # nach einem Klick zu, die Maus wandert weiter: wieder auf
+                self._on_enter()
 
-    def _on_enter(self, _event) -> None:
+    def _on_enter(self, _event=None) -> None:
         self._cancel_open()
-        self._open_job = self.after(self.OPEN_DELAY_MS, lambda: self._set_width(self.open_width))
+        self._open_job = self.after(self.OPEN_DELAY_MS, lambda: self._unfold(1.0))
 
     def _on_leave(self, _event) -> None:
         self._set_hover(None)
@@ -341,42 +352,67 @@ class Rail(tk.Canvas):
 
     def _collapse(self) -> None:
         self._cancel_open()
-        self._set_width(self.closed_width)
+        self._unfold(0.0)
 
-    def _set_width(self, target: int) -> None:
+    def _unfold(self, target: float) -> None:
+        """Auf- (1) oder zuklappen (0): Die Breite gleitet, die Namen kommen von oben nach unten herein."""
         self._open_job = None
-        start = int(self.cget("width"))
+        if target == self._target:
+            return
+        self._target, start = target, self._open
         if self._width_tween is not None:
             self._width_tween.cancel()
-        if start == target:
-            return
         self.tk.call("raise", self._w)  # über die Ansicht (Canvas.lift() meint Zeichen-Elemente)
-        self._width_tween = motion.tween(self, motion.STANDARD,
-                                         lambda q: self.config(width=round(start + (target - start) * q)))
+
+        def step(q: float) -> None:
+            self._open = start + (target - start) * q
+            self.config(width=round(self.closed_width + (self.open_width - self.closed_width) * self._open))
+            self._place_names()
+
+        self._width_tween = motion.tween(self, motion.QUICK + 60 if target else motion.QUICK, step)
+
+    def _place_names(self) -> None:
+        for number, (name, item) in enumerate(self.items.items()):
+            shown = min(1.0, max(0.0, self._open * 1.5 - number * 0.5 / len(self.items)))
+            color = TEXT if name in (self.current, self._hover) else MUTED
+            self.coords(f"name{number}", self.closed_width + int(4 * self.s) - round(14 * self.s * (1 - shown)),
+                        item.y + int(self.TILE * self.s) // 2)
+            self.itemconfigure(f"name{number}", fill=motion.mix(RAIL, color, shown))
 
     def _draw(self) -> None:
         self.delete("all")
         s = self.s
         side = int(6 * s)
         tile = int(self.TILE * s)
-        self._images = []
-        for name, top, fill in ((self._hover, None, PANEL), (self.current, self._mark, HIGHLIGHT)):
-            if name is None or (name == self._hover == self.current and top is None):
-                continue
-            y1, y2 = top or (self.items[name].y, self.items[name].y + tile)
-            self._images.append(shared_body(self, tile, max(4, round(y2 - y1)), RADIUS_BIG, fill, fill, RAIL))
-            self.create_image(side, round(y1), image=self._images[-1], anchor="nw")
+        if self._hover is not None and self._hover != self.current:
+            self._images["hover"] = shared_body(self, tile, tile, RADIUS_BIG, PANEL, PANEL, RAIL)
+            self.create_image(side, self.items[self._hover].y, image=self._images["hover"], anchor="nw")
+        if self._mark is not None:
+            self.create_image(side, 0, anchor="nw", tags="mark")
+            self._draw_mark()
         for y in self._lines:
             self.create_line(int(12 * s), y, self.closed_width - int(12 * s), y, fill=TRACK)
-        for name, item in self.items.items():
+        for number, (name, item) in enumerate(self.items.items()):
             color = TEXT if name in (self.current, self._hover) else MUTED
             middle = item.y + tile // 2
             self.create_text(side + tile // 2, middle, text=item.glyph, fill=color, font=icon_font(SIZE_TITLE, s))
-            self.create_text(self.closed_width + int(4 * s), middle, text=name, fill=color, anchor="w",
-                             font=font(SIZE_TEXT, s, bold=True))
+            self.create_text(0, 0, text=name, anchor="w", font=font(SIZE_TEXT, s, bold=True), tags=f"name{number}")
+        self._place_names()
+        self._draw_edge()
+
+    def _draw_mark(self) -> None:
+        top, bottom = self._mark
+        self._images["mark"] = shared_body(self, int(self.TILE * self.s), max(4, round(bottom - top)), RADIUS_BIG,
+                                           HIGHLIGHT, HIGHLIGHT, RAIL)
+        self.itemconfigure("mark", image=self._images["mark"])
+        self.coords("mark", int(6 * self.s), round(top))
+
+    def _draw_edge(self) -> None:
+        """Linie am rechten Rand, solange die Leiste aufgeklappt über der Ansicht liegt."""
+        self.delete("edge")
         if int(self.cget("width")) > self.closed_width:
             x = int(self.cget("width")) - 1
-            self.create_line(x, 0, x, self.winfo_height(), fill=TRACK)
+            self.create_line(x, 0, x, self.winfo_height(), fill=TRACK, tags="edge")
 
 
 # ── Eingabefeld ──
@@ -424,10 +460,18 @@ class ScrollFrame(tk.Frame):
         self.bar.pack(side=tk.RIGHT, fill=tk.Y, padx=(int(4 * scale), int(3 * scale)))
         self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.inner = tk.Frame(self.canvas, bg=BG)
-        window = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
         self.inner.bind("<Configure>", lambda e: self.canvas.config(scrollregion=(0, 0, e.width, e.height)))
+        window = self.canvas.create_window(0, 0, window=self.inner, anchor="nw", width=self._expected_width(scale))
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(window, width=e.width))
         bind_wheel(self.canvas)
+
+    def _expected_width(self, scale: float) -> int:
+        """Breite, die der Inhalt gleich bekommt (0 = unbekannt): Sonst zeichnet jede Zeile zweimal, erst schmal."""
+        parent = self.master
+        while parent is not None and parent.winfo_width() <= 1:
+            parent = parent.master
+        bar = self.bar.winfo_reqwidth() + int(4 * scale) + int(3 * scale)
+        return max(0, parent.winfo_width() - bar) if parent is not None else 0
 
 
 # ── Leiste unten ──

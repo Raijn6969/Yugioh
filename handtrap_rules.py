@@ -12,6 +12,7 @@ Fallen zählen, wenn sie sich aus der Hand aktivieren lassen. Effekte rund um An
 """
 
 import re
+from functools import lru_cache
 from typing import NamedTuple, Optional
 
 from starter_rules import EXTRA_FRAMES, _sentences, _split_effect
@@ -47,6 +48,7 @@ CURATED = {
 }
 
 
+@lru_cache(maxsize=4096)  # die Regeln lesen jedes Mal den ganzen Kartentext
 def classify_handtrap(card_type: str, frame: str, desc: str, name: str = "") -> HandtrapGuess:
     """card_type/frame/desc wie bei YGOPRODeck (englisch)."""
     if name in CURATED:

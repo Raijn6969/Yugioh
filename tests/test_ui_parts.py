@@ -117,6 +117,12 @@ class WidgetTest(unittest.TestCase):
             loader.close()
         self.assertTrue(ready)
         self.assertIsNotNone(cache.get("14558127"))
+        # die nächste Ansicht hat das Bild sofort: kein Hintergrund-Thread, kein zweites Zeichnen
+        again = card_images.PhotoCache(self.root, (38, 55), folder)
+        loader = card_images.PictureLoader(self.root, [again], self.fail)
+        loader.want(["14558127"])
+        self.assertIsNone(loader._job)
+        self.assertIsNotNone(again.get("14558127"))
 
 
 if __name__ == "__main__":

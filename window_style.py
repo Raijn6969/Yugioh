@@ -6,7 +6,8 @@ es keine runden Ecken; dann zeichnet Tk einen gleichfarbigen 1-px-Rand.
 """
 
 import tkinter as tk
-from typing import Optional, Tuple
+import tkinter.font as tkfont
+from typing import Dict, Optional, Tuple
 
 import win_api
 
@@ -62,6 +63,32 @@ def frame_color(frame: Optional[str]) -> str:
 def font(size: int, scale: float = 1.0, bold: bool = False) -> tuple:
     """Tk-Schrift (Familie, Größe). bold = Name, Zahl oder Knopf (kräftige Schrift), sonst ruhiger Lesetext."""
     return FONT_STRONG if bold else FONT, int(size * scale)
+
+
+class MeasureFont:
+    """Schrift zum Messen, merkt sich jede Breite: Eine Frage an Tk kostet rund 0,1 ms, eine Liste stellt Hunderte."""
+
+    def __init__(self, widget: tk.Misc, spec):
+        self._font = tkfont.Font(root=widget._root(), font=spec)
+        self._widths: Dict[str, int] = {}
+        self.linespace = self._font.metrics("linespace")
+
+    def measure(self, text: str) -> int:
+        width = self._widths.get(text)
+        if width is None:
+            if len(self._widths) > 20000:  # shortcut: alles vergessen statt nur das Älteste, reicht für Tage
+                self._widths.clear()
+            width = self._widths[text] = self._font.measure(text)
+        return width
+
+
+def shared_font(widget: tk.Misc, spec) -> MeasureFont:
+    """MeasureFont zu einer Tk-Schrift; je Hauptfenster und Schrift nur einmal angelegt (kostet sonst rund 2 ms)."""
+    fonts = widget._root().__dict__.setdefault("_measure_fonts", {})
+    key = str(spec)
+    if key not in fonts:
+        fonts[key] = MeasureFont(widget, spec)
+    return fonts[key]
 
 
 def icon_font(size: int, scale: float = 1.0) -> tuple:

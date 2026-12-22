@@ -186,8 +186,8 @@ class SidePanel:
             self.out_grid.card(self.names.get(cid, cid), cid, **self._out_parts(cid),
                                on_click=lambda c=cid: self.take_out(c),
                                on_right_click=lambda c=cid: self.take_out(c, -1))
-        self.out_grid.finish()
         self.loader.want(self._out_order)
+        self.out_grid.finish()
 
     def _out_parts(self, cid: str) -> dict:
         """Unter der Karte: rotes Schild "−2", sonst die Zahl der Kopien."""
@@ -234,8 +234,8 @@ class SidePanel:
                               on_click=lambda c=cid: self.put_in(c), on_right_click=lambda c=cid: self.put_in(c, -1))
         if searching and not found:
             self.in_grid.message("Keine Karte gefunden", MUTED)
-        self.in_grid.finish()
         self.loader.want(self._shown_in)
+        self.in_grid.finish()
 
     def _draw_swap(self) -> None:
         """Leiste unten: was rausgeht → was reinkommt."""
