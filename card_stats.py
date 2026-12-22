@@ -40,6 +40,8 @@ BASE_DB_FILE = os.path.join(BUNDLE_DIR, BASE_DB_NAME)
 BATCH = 50  # IDs pro Anfrage (YGOPRODeck erlaubt mehrere IDs, der Link bleibt kurz genug)
 COLUMNS = "id, name, type, frame, race, level, archetype, desc"
 HISTORY_MIN_COPIES = 3  # Archetyp zählt für den Deck-Namen ab so vielen Karten
+ARCHETYPE_MIN_CARDS = 3   # so viele verschiedene Karten machen einen Archetyp zum Deck-Typ (siehe deck_archetypes)
+ARCHETYPES_MAX = 3        # höchstens so viele Deck-Typen (Mischdeck)
 _recover_lock = threading.Lock()  # Match-, Review- und UI-Thread öffnen die Datenbank evtl. gleichzeitig
 _checked: set = set()             # Pfade, deren Integrität in diesem Programmlauf schon geprüft wurde
 recovery_notice: Optional[Tuple[str, Optional[str]]] = None  # (beiseitegelegte Datei, Datum der Sicherung)
@@ -254,6 +256,23 @@ def take_recovery_notice() -> Optional[Tuple[str, Optional[str]]]:
     global recovery_notice
     notice, recovery_notice = recovery_notice, None
     return notice
+
+
+def deck_archetypes(cards: Iterable[Tuple[Optional[CardInfo], int]]) -> List[str]:
+    """
+    Archetypen, die das Deck ausmachen, der stärkste zuerst. cards: (Karteninfo, Kopien) aus Main und Extra Deck.
+    Es zählen verschiedene Karten ohne Handtraps: 2× The Fallen & The Virtuous + 1× Albion sind noch kein Branded-Deck.
+    """
+    copies: Dict[str, int] = {}
+    different: Dict[str, set] = {}
+    for info, count in cards:
+        if info is None or not info.archetype:
+            continue
+        copies[info.archetype] = copies.get(info.archetype, 0) + count
+        if not classify_handtrap(info.card_type, info.frame, info.desc, info.name).handtrap:
+            different.setdefault(info.archetype, set()).add(info.name)
+    found = [a for a, names in different.items() if len(names) >= ARCHETYPE_MIN_CARDS]
+    return sorted(found, key=lambda a: -copies[a])[:ARCHETYPES_MAX]
 
 
 def name_key(name: str) -> str:

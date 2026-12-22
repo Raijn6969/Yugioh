@@ -17,7 +17,7 @@ import deck_export
 import md_layout
 import motion
 from card_db import CardMatch
-from card_stats import CardInfo, CardStatsDB, HandtrapInfo, StarterInfo
+from card_stats import CardInfo, CardStatsDB, HandtrapInfo, StarterInfo, deck_archetypes
 from draw_odds import p_at_least, p_exactly
 from handtrap_rules import classify_handtrap
 from starter_rules import classify
@@ -217,6 +217,28 @@ def guess_handtrap(key):
 def info(cid, key):
     card_type, frame, level, race, desc = TEXTS[key]
     return CardInfo(cid, key, card_type, frame, race, level, "", desc)
+
+
+class DeckArchetypesTest(unittest.TestCase):
+    @staticmethod
+    def cards(archetype, *copies, frame="effect"):
+        kind = "Effect Monster" if frame == "effect" else "Quick-Play Spell Card"
+        return [(CardInfo(f"{archetype}{i}", f"{archetype} {i}", kind, frame, "", 4, archetype, ""), n)
+                for i, n in enumerate(copies)]
+
+    def test_a_small_splash_is_no_deck_type(self):
+        ritual = self.cards("Light and Darkness Ritual", 3, 3, 2, 3, 1)
+        branded = self.cards("Branded", 2, 1, frame="spell")     # 3 Kopien, aber nur 2 verschiedene Karten
+        self.assertEqual(deck_archetypes(branded + ritual + [(None, 3)]), ["Light and Darkness Ritual"])
+
+    def test_hybrids_keep_both_types_strongest_first(self):
+        deck = self.cards("Power Patron", 1, 1, 1) + self.cards("Elfnote", 3, 3, 3)
+        self.assertEqual(deck_archetypes(deck), ["Elfnote", "Power Patron"])
+
+    def test_handtraps_do_not_count(self):
+        ash = info("1", "ash")._replace(archetype="Mulcharmy")
+        deck = [(ash._replace(name=f"Mulcharmy {i}"), 3) for i in range(3)]
+        self.assertEqual(deck_archetypes(deck), [])
 
 
 class CardStatsDbTest(unittest.TestCase):
@@ -1455,9 +1477,11 @@ class ExtrasPanelTest(unittest.TestCase):
     def test_starters_can_be_loaded_from_guides(self):
         import extras_panel
         from starter_guides import Verdict
-        self.db._fetch = lambda ids: {cid: info(cid, "lukias")._replace(name="Lukias", archetype="Dracotail")
-                                      for cid in ids if cid == "1"}
         self.panel.set_scan(self.scan)
+        cards = [e.key for e in self.panel.analysis.entries("Main")][:3]
+        self.assertIn("1", cards)
+        self.db._fetch = lambda ids: {cid: info(cid, "lukias")._replace(
+            name="Lukias" if cid == "1" else f"Dracotail {cid}", archetype="Dracotail") for cid in ids if cid in cards}
         lukias = next(e for e in self.panel.analysis.entries() if e.key == "1")
         self.assertTrue(self.panel.analysis.starter(lukias).starter)
         found = Verdict("Lukias", False, "Lukias isn't a starter on his own.", "Dracotail Guide")
@@ -1465,7 +1489,7 @@ class ExtrasPanelTest(unittest.TestCase):
             self.panel.options_view.invoke("Starter online laden")
             self.panel._guide_thread.join(5)
             self.pump(0.15)
-        self.assertEqual(lookup.call_args.args[0], ["Dracotail"])  # Archetyp mit 3 Karten im Deck
+        self.assertEqual(lookup.call_args.args[0], ["Dracotail"])  # Archetyp mit 3 verschiedenen Karten im Deck
         self.assertFalse(self.panel.analysis.starter(lukias).starter)
         self.assertIn("Dracotail Guide", self.panel.status_label.cget("text"))
 

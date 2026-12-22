@@ -138,7 +138,7 @@ class ComboPanel:
         self.db = db
         self.main = main                  # {englischer Kartenname: Kopien}
         self.extra = extra
-        self.archetypes = archetypes      # häufigste Archetypen des Decks
+        self.archetypes = archetypes      # Archetypen des Decks, der stärkste zuerst
         self.on_close = on_close
         self.session = session            # für Tests (requests-kompatibel)
         self.image_folder = image_folder

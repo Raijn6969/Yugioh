@@ -49,7 +49,7 @@ class StaplePanel:
         self.master = master
         self.db = db
         self.deck = deck                  # {englischer Kartenname: Kopien}
-        self.archetypes = archetypes      # häufigste Archetypen des Decks
+        self.archetypes = archetypes      # Archetypen des Decks, der stärkste zuerst
         self.on_close = on_close
         self.session = session            # für Tests (requests-kompatibel)
         # {name_key: Passcode} fürs Kartenbild – eigene Karten vom Deck-Fenster, die übrigen von Master Duel Meta

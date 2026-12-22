@@ -119,7 +119,7 @@ class LoadTest(unittest.TestCase):
         session = FakeSession()
         self.assertIsNone(sa.load(self.db, "Gibt es nicht", session=session))
         self.assertIsNone(sa.load(self.db, "Gibt es nicht", session=session))
-        self.assertEqual(len(session.calls), 1)
+        self.assertEqual(len(session.calls), 2)  # ganzer Name und ohne das letzte Wort, danach gemerkt
 
     def test_old_data_is_refreshed_but_kept_when_offline(self):
         sa.load(self.db, "Ryzeal", session=FakeSession())

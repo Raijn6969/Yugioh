@@ -34,7 +34,7 @@ import md_layout
 import motion
 import win_api
 import starter_guides
-from card_stats import CardInfo, CardStatsDB
+from card_stats import CardInfo, CardStatsDB, deck_archetypes
 from deck_analysis import DeckAnalysis, DeckEntry, DeckWatcher, current_changes, slot_at, slot_rect
 from debug_log import clear_changed, dlog_changed
 from deck_export import DeckScan
@@ -61,8 +61,6 @@ CLOSE_TO_TRAY_KEY = "CLOSE_TO_TRAY"  # Einstellung: ✕ der Hauptleiste versteck
 UPDATE_AFTER_DUEL_KEY = "UPDATE_AFTER_DUEL"  # Einstellung: auch nach Duellen nach Updates sehen (sonst nur beim Start)
 SPEEDS = {"fast": "Schnell", "normal": "Normal", "slow": "Langsam"}
 WATCH_AFTER_HOVER = 1.5  # So lange nach dem Hover-Fenster keine Deck-Prüfung (liegt evtl. über dem Deck; schont FPS)
-GUIDE_ARCHETYPES = 3   # Guides für die häufigsten Archetypen im Deck
-GUIDE_MIN_COPIES = 3   # … mit mindestens so vielen Karten
 POLL_MS = 50          # Wie oft die Maus geprüft wird
 SHOW_DELAY = 0.12     # So lange muss die Maus auf einer Karte liegen, bevor das Info-Fenster kommt/wechselt
 HIDE_DELAY = 0.3      # Lücken zwischen Karten überbrücken: erst nach so langer Zeit ohne Karte ausblenden
@@ -520,7 +518,8 @@ class ExtrasPanel:
         if self._guide_thread is not None and self._guide_thread.is_alive():
             return
         ids = [e.key for e in self.analysis.entries("Main") if not e.key.startswith("?")]
-        copies = {e.key: e.copies for e in self.analysis.entries("Main")}
+        copies = {e.key: e.copies for zone in ("Main", "Extra") for e in self.analysis.entries(zone)
+                  if not e.key.startswith("?")}
         self.set_status("Lade Starter aus den Deck-Guides (Master Duel Meta) …", INFO)
         self._guide_thread = threading.Thread(target=self._guide_worker, args=(self.stats_db, ids, copies),
                                               daemon=True)
@@ -528,14 +527,10 @@ class ExtrasPanel:
 
     def _guide_worker(self, db: CardStatsDB, ids: List[str], copies: Dict[str, int]) -> None:
         try:
-            db.refresh(ids)  # aktuelle Kartentexte (Errata, neue Karten)
+            db.refresh(copies)  # aktuelle Kartentexte (Errata, neue Karten)
             infos = {cid: db.info(cid) for cid in ids}
             infos = {cid: info for cid, info in infos.items() if info is not None}
-            weight = Counter()
-            for cid, info in infos.items():
-                if info.archetype:
-                    weight[info.archetype] += copies.get(cid, 1)
-            archetypes = [name for name, count in weight.most_common(GUIDE_ARCHETYPES) if count >= GUIDE_MIN_COPIES]
+            archetypes = deck_archetypes((db.info(cid), n) for cid, n in copies.items())
             if not archetypes:
                 self._guide_result = ("Keine Archetypen im Deck erkannt – keine Guides gefunden", WARN)
                 return
@@ -847,28 +842,26 @@ class ExtrasPanel:
         self._refresh_nav()
 
     def _deck_by_zone(self):
-        """({englischer Kartenname: Kopien} Main, dasselbe für das Extra Deck, häufigste Archetypen) des Decks."""
+        """({englischer Kartenname: Kopien} Main, dasselbe für das Extra Deck, Archetypen des Decks)."""
         zones: Dict[str, Counter] = {"Main": Counter(), "Extra": Counter()}
-        weight: Counter = Counter()
+        cards = []  # (Karteninfo, Kopien)
         for zone, deck in zones.items():
             for entry in self.analysis.entries(zone):
                 info = self.analysis.info(entry)
                 if info is None and entry.key.startswith("?"):
                     continue  # nicht erkannt
                 deck[info.name if info else entry.name] += entry.copies
-                if info is not None and info.archetype:
-                    weight[info.archetype] += entry.copies
-        archetypes = [name for name, count in weight.most_common(GUIDE_ARCHETYPES) if count >= GUIDE_MIN_COPIES]
-        return dict(zones["Main"]), dict(zones["Extra"]), archetypes
+                cards.append((info, entry.copies))
+        return dict(zones["Main"]), dict(zones["Extra"]), deck_archetypes(cards)
 
     def _deck_for_staples(self):
         """
-        ({englischer Kartenname: Kopien}, häufigste Archetypen, {Kartenname: Passcode fürs Bild}) des angezeigten
+        ({englischer Kartenname: Kopien}, Archetypen des Decks, {Kartenname: Passcode fürs Bild}) des angezeigten
         Decks (Main + Extra).
         """
         deck: Counter = Counter()
         passcodes: Dict[str, str] = {}
-        weight: Counter = Counter()
+        cards = []  # (Karteninfo, Kopien)
         for zone in ("Main", "Extra"):
             for entry in self.analysis.entries(zone):
                 info = self.analysis.info(entry)
@@ -877,10 +870,8 @@ class ExtrasPanel:
                 name = info.name if info else entry.name
                 deck[name] += entry.copies
                 passcodes.setdefault(name, entry.key)
-                if info is not None and info.archetype:
-                    weight[info.archetype] += entry.copies
-        archetypes = [name for name, count in weight.most_common(GUIDE_ARCHETYPES) if count >= GUIDE_MIN_COPIES]
-        return dict(deck), archetypes, passcodes
+                cards.append((info, entry.copies))
+        return dict(deck), deck_archetypes(cards), passcodes
 
     def _open_winrate_deck(self, name: str, code: str) -> None:
         """Deck aus der Winrate hier anzeigen (wie aus dem Verlauf)."""

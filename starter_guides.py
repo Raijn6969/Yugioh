@@ -8,7 +8,7 @@ oder "isn't a starter on her own" gesucht.
 """
 
 import re
-from typing import Dict, Iterable, List, NamedTuple, Optional
+from typing import Callable, Dict, Iterable, List, NamedTuple, Optional
 
 from lazy_requests import requests
 
@@ -32,6 +32,13 @@ IGNORE = re.compile(r"(?i)need(?: of)? an? starter|your starters?\b|get (?:to |i
                     r"starters? (?:and|or|\+|/) (?:an )?extenders?|extenders? (?:and|or|\+|/) (?:an? )?starters?")
 INLINE_TAGS = {"span", "strong", "em", "b", "i", "u", "a", "code", "br", "mark", "small", "sup", "sub"}
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def first_known(archetype: str, load: Callable):
+    """load(Archetyp); kennt Master Duel Meta den Namen nicht, noch einmal ohne das letzte Wort – der Deck-Typ zu
+    "Light and Darkness Ritual" heißt dort "Light and Darkness"."""
+    found, words = load(archetype), archetype.split()
+    return load(" ".join(words[:-1])) if found is None and len(words) > 2 else found
 
 
 class Verdict(NamedTuple):

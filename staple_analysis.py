@@ -13,7 +13,7 @@ from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 from lazy_requests import requests
 
 from card_stats import name_key
-from starter_guides import API_URL
+from starter_guides import API_URL, first_known
 
 TIMEOUT = 20
 NAME_BATCH = 50         # Karten-IDs pro Namensabfrage (die Adresse bleibt kurz genug)
@@ -102,6 +102,10 @@ def fetch_deck_type(archetype: str, session=requests) -> Optional[DeckTypeStats]
 
 def load(db, archetype: str, refresh: bool = False, session=requests) -> Optional[DeckTypeStats]:
     """Gespeicherte Auswertung (jünger als CACHE_DAYS) oder online neu holen und speichern."""
+    return first_known(archetype, lambda name: _load(db, name, refresh, session))
+
+
+def _load(db, archetype: str, refresh: bool, session) -> Optional[DeckTypeStats]:
     cached = db.staples(archetype)
     if cached is not None and not refresh and time.time() - cached.get("fetched_at", 0) < CACHE_DAYS * 86400:
         return DeckTypeStats.from_json(cached) if cached.get("cards") is not None else None

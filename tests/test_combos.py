@@ -170,6 +170,14 @@ class FetchLoadTest(unittest.TestCase):
     def test_unknown_deck_type(self):
         self.assertIsNone(mc.fetch("Gibt es nicht", FakeSession()))
 
+    def test_longer_archetype_name_finds_the_deck_type(self):
+        with unittest.mock.patch.dict(ELFNOTE, name="Light and Darkness"):
+            session = unittest.mock.Mock(get=lambda url, params=None, timeout=None: FakeResponse(
+                [ELFNOTE] if params.get("name") == "Light and Darkness" else []))
+            db = make_db()
+            db.store_combos("Light and Darkness Ritual", {"fetched_at": time.time(), "combos": None})  # alter Stand
+            self.assertEqual(mc.load(db, "Light and Darkness Ritual", session=session).deck_type, "Light and Darkness")
+
     def test_cache_refresh_offline_and_unknown(self):
         db = make_db()
         session = FakeSession()
@@ -190,7 +198,7 @@ class FetchLoadTest(unittest.TestCase):
         session = FakeSession()
         self.assertIsNone(mc.load(db, "Gibt es nicht", session=session))
         self.assertIsNone(mc.load(db, "Gibt es nicht", session=session))
-        self.assertEqual(len(session.calls), 1)
+        self.assertEqual(len(session.calls), 2)  # ganzer Name und ohne das letzte Wort, danach gemerkt
 
 
 class AttributesTest(unittest.TestCase):
