@@ -196,7 +196,7 @@ class ExtrasPanel:
                       ("Matchup", "\uE716", self.toggle_matchup), ("Staples", "\uE734", self.toggle_staples),
                       ("Winrate", "\uE9D2", self.toggle_winrate), ("Verlauf", "\uE81C", self.toggle_history)]
         items.append(("Optionen", "\uE713", self.toggle_options))
-        # Klick auf die schon offene Ansicht ändert nichts
+        # Klick auf die schon offene Ansicht ändert nichts, nur "Optionen" führt zurück
         self.rail = Rail(self.win, [item and (item[0], item[1], lambda n=item[0], f=item[2]: self._go(n, f))
                                     for item in items], s)
         self.rail.place(x=0, y=0, relheight=1)
@@ -447,19 +447,26 @@ class ExtrasPanel:
         self._show_strip()
 
     def _go(self, name: str, command: Callable[[], None]) -> None:
-        if self._open_view()[0] != name:
+        if name != "Optionen":  # die Ansicht darunter wartet noch
+            self._switching = True
+            self._close_options()
+            self._switching = False
+        if name == "Optionen" or self._open_view()[0] != name:
             command()
+        else:
+            self._refresh_nav()
 
     def _calibrate(self, callback) -> None:
-        self._close_options()
+        self._close_side_panels()
         if callback is not None:
             callback()
 
     def toggle_options(self) -> None:
+        """Optionen über die offene Ansicht legen; der zweite Klick zeigt sie wieder, so wie sie war."""
         if self.options is not None:
             self._close_options()
             return
-        self._close_side_panels()
+        self.win.focus_set()  # ein Suchfeld der verdeckten Ansicht soll keine Tasten mehr bekommen
         self.speed.set(self.settings.get(SPEED_KEY, "normal"))  # Overlay-Knopf kann es inzwischen geändert haben
         self.autostart.set(autostart.is_enabled())  # das Tray-Menü kann es inzwischen geändert haben
         self.options = self.options_view
@@ -502,6 +509,13 @@ class ExtrasPanel:
         self.settings[READ_METHOD_KEY] = self.read_method.get()
         self.save_settings()
         self.options_view.rebuild()  # Tempo nur bei Texterkennung
+        memory = self.read_method.get() == "memory"  # die Ansicht unter den Optionen weist auf die Lesemethode hin
+        if self.winrate is not None:
+            self.winrate.tracking = memory
+            self.winrate.refresh()
+        if self.side is not None:
+            self.side.memory = memory
+            self.side.refresh()
         self.set_status(f"Karten lesen: {READ_METHODS[self.read_method.get()]} – gilt ab dem nächsten Scan/Import",
                         INFO)
 
@@ -624,10 +638,10 @@ class ExtrasPanel:
             self._nav_job = self.win.after(1, self._refresh_nav)  # der Aufrufer öffnet danach das neue Fenster
 
     def _open_view(self) -> tuple:
-        """(Name, Ansicht) – ohne offene Ansicht ("Deck", None)."""
+        """(Name, Ansicht) – ohne offene Ansicht ("Deck", None). Die Optionen liegen über der vorigen Ansicht."""
         return next(((n, p) for n, p in (
-            ("Verlauf", self.history), ("Winrate", self.winrate), ("Staples", self.staples), ("Matchup", self.matchup),
-            ("Ash-Prio", self.ash_prio), ("Side", self.side), ("Combos", self.combos), ("Optionen", self.options))
+            ("Optionen", self.options), ("Verlauf", self.history), ("Winrate", self.winrate), ("Staples", self.staples),
+            ("Matchup", self.matchup), ("Ash-Prio", self.ash_prio), ("Side", self.side), ("Combos", self.combos))
             if p is not None), ("Deck", None))
 
     def _refresh_nav(self) -> None:

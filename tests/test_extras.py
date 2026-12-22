@@ -1378,6 +1378,44 @@ class ExtrasPanelTest(unittest.TestCase):
         self.open("Deck")
         self.assertFalse(view.is_open)
 
+    def test_second_click_on_options_returns_to_the_view_before(self):
+        panel = self.panel
+        self.open("Verlauf")
+        before = panel.history
+        self.open("Optionen")
+        self.assertEqual((panel.rail.current, panel.stage.place_slaves()), ("Optionen", [panel.options_view.win]))
+        self.open("Optionen")
+        self.assertIs(panel.history, before)  # dieselbe Ansicht, Suche und Scrollstand bleiben
+        self.assertEqual((panel.rail.current, panel.title_label.cget("text"), panel.stage.place_slaves()),
+                         ("Verlauf", "Verlauf", [before.win]))
+        self.open("Optionen")
+        self.open("Verlauf")  # Klick auf die Ansicht darunter schließt sie nicht
+        self.assertEqual((panel.rail.current, panel.history, panel.options), ("Verlauf", before, None))
+        self.open("Optionen")
+        self.open("Winrate")
+        self.assertEqual((panel.rail.current, panel.history, panel.options), ("Winrate", None, None))
+        self.open("Optionen")
+        self.open("Deck")
+        self.pump(0.05)
+        self.assertEqual((panel.rail.current, panel.winrate, panel.options), ("Deck", None, None))
+        self.open("Optionen")
+        self.open("Optionen")
+        self.assertEqual((panel.rail.current, panel.stage.place_slaves()), ("Deck", [panel.deck_body]))
+
+    def test_view_under_the_options_follows_the_read_method(self):
+        self.panel.save_settings = lambda: None
+        self.panel.set_scan(self.scan)
+        for name, text in (("Winrate", "nur mit „Speicher lesen“"), ("Side", "Mit „Speicher lesen“")):
+            self.panel.read_method.set("ocr")
+            self.open(name)
+            view = self.panel._open_view()[1]
+            self.assertIn(text, view.info_label.cget("text"))
+            self.open("Optionen")
+            self.panel.options_view.invoke("Speicher lesen")
+            self.open("Optionen")
+            self.assertIs(self.panel._open_view()[1], view)
+            self.assertNotIn(text, view.info_label.cget("text"))
+
     def test_calibration_buttons_in_options_call_overlay_and_close_the_view(self):
         auto, manual = mock.Mock(), mock.Mock()
         self.panel.on_auto_calibrate, self.panel.on_calibrate_manual = auto, manual
