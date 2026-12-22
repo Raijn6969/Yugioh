@@ -518,7 +518,8 @@ class MatchWatcherTest(unittest.TestCase):
                 shown[0] = not self.watcher.editor_covered
                 self.watcher.fast = shown[0] or self.watcher.editor_covered  # wie Overlay
 
-        with mock.patch.object(mh, "FAST_INTERVAL", 0.02), mock.patch.object(mh, "CHECK_INTERVAL", 1.0),                 mock.patch.object(mh, "dlog"):
+        with mock.patch.object(mh, "FAST_INTERVAL", 0.02), mock.patch.object(mh, "CHECK_INTERVAL", 1.0), \
+                mock.patch.object(mh, "dlog"):
             threading.Thread(target=focus_loop, daemon=True).start()
             self.watcher.start()
             time.sleep(0.1)
@@ -717,32 +718,43 @@ class WinratePanelTest(unittest.TestCase):
         self.root.destroy()
 
     def texts(self, widget):
+        """Texte aller Labels, Zeilen und Tabellen darin."""
         result = []
         for child in widget.winfo_children():
             if isinstance(child, tk.Label):
                 result.append(child.cget("text"))
+            elif hasattr(child, "texts"):  # CardRow, Table
+                result += child.texts()
             result += self.texts(child)
         return result
+
+    def pump(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            self.root.update()
+            time.sleep(0.01)
+
+    def bar(self, key):
+        value, record, _ = self.panel.bars.values[key]
+        return value.cget("text"), record.cget("text")
 
     def test_more_matches_button(self):
         now = time.time()
         self.db.add_matches([(mh.MatchRecord(str(100 + i), now - 1000 + i, mh.RANKED, mh.WIN, True, 0, 0, [], [],
                                              [], [], "", "live", False), "Ryzeal", "#main", "", "")
                              for i in range(43)])  # 45 Ranked mit den 2 aus setUp
+        self.panel._set_list("matches")
 
         def state():
-            texts = self.texts(self.panel.inner)
-            rows = sum(t == "SIEG" or t == "NIEDERLAGE" for t in texts)
-            return rows, [t for t in texts if "weitere" in t]
+            return len(self.panel.rows), [t for t in self.texts(self.panel.inner) if "weitere" in t]
         self.panel.refresh()
-        self.assertEqual(state(), (20, ["+ 20 weitere (noch 25)"]))
-        self.assertIn("LETZTE MATCHES (20 von 45)", self.texts(self.panel.inner))
-        self.panel._more_matches()
-        self.assertEqual(state(), (40, ["+ 20 weitere (noch 5)"]))
-        self.panel._more_matches()
+        self.assertEqual(state(), (20, ["20 weitere (noch 25)"]))
+        self.assertEqual(self.panel.list_segment.labels["matches"], "Matches 45")
+        self.panel.more_btn.invoke()
+        self.assertEqual(state(), (40, ["5 weitere (noch 5)"]))
+        self.panel.more_btn.invoke()
         self.assertEqual(state(), (45, []))
-        self.assertIn("LETZTE MATCHES", self.texts(self.panel.inner))
-        self.panel._set_period("all")
+        self.panel._set_mode("all")
         self.assertEqual(self.panel.match_limit, 20)
 
     def test_pending_live_match_shows_hint(self):
@@ -751,90 +763,109 @@ class WinratePanelTest(unittest.TestCase):
         self.db.add_matches([(record, "", "#main", "", "")])
         self.panel._pending = self.db.unconfirmed_dids()
         match = next(m for m in self.db.matches(None, None, 5) if m.did == "77")
-        texts = self.texts(self.panel._match_row(match, "#000000", 0))
+        texts = self.panel._match_row(match).texts()
         self.assertIn("Details folgen", texts)
-        self.assertTrue(any(t.endswith("Münze ✗  ·  Match History öffnen") for t in texts), texts)
+        self.assertTrue(any(t.endswith("Münze verloren, Match History öffnen") for t in texts), texts)
         old = next(m for m in self.db.matches(None, None, 5) if m.did != "77")  # aus der History: kein Hinweis
-        texts = self.texts(self.panel._match_row(old, "#000000", 0))
+        texts = self.panel._match_row(old).texts()
         self.assertFalse(any("Match History öffnen" in t or t == "Details folgen" for t in texts))
 
     def test_replay_button_full_size(self):
         from rounded_button import RoundedButton
         match = self.db.matches(None, None, 5)[0]
         self.panel._replay_by_match = {match.did: 1}
-        row = self.panel._match_row(match, "#000000", 0)
+        row = self.panel._match_row(match)
         row.pack()
         self.root.update()
-        slot = row.winfo_children()[2]
-        button = slot.winfo_children()[0]
+        button = row.button
         self.assertIsInstance(button, RoundedButton)
         self.assertGreaterEqual(button.winfo_width(), button.winfo_reqwidth())
         self.assertGreaterEqual(button.winfo_height(), button.winfo_reqheight())
 
     def test_coin_toss_line_and_match_details(self):
         self.assertIn("nicht erfasst", self.panel.coin_label.cget("text"))  # Matches aus der Match History
-        self.assertEqual(self.panel.tiles["coin"][0].cget("text"), "–")
+        self.assertEqual(self.bar("coin_won"), ("–", "keine Matches"))
         for did in ("8", "9"):
             record = mh.MatchRecord(did, time.time() + int(did), mh.RANKED, mh.WIN if did == "9" else mh.LOSS,
                                     False, 0, 0, [], [], [], [], "", "live", False)
             self.db.add_matches([(record, "Ryzeal / Mitsurugi", "#main", "", "")])
+        self.panel._set_list("matches")
         self.panel.refresh()
-        tile = lambda key: tuple(label.cget("text") for label in self.panel.tiles[key])  # noqa: E731
-        self.assertEqual(tile("coin"), ("0 %", "0 von 2"))
-        self.assertEqual(tile("coin_won"), ("–", "keine Matches"))
-        self.assertEqual(tile("coin_lost"), ("50 %", "1–1 · 2 Matches"))
-        self.assertEqual(self.panel.coin_label.cget("text"), "Münzwurf zuletzt 2× in Folge verloren")
-        self.assertTrue(any("Münze ✗" in text for text in self.texts(self.panel.inner)))
+        self.assertEqual(self.bar("coin_won"), ("–", "keine Matches"))
+        self.assertEqual(self.bar("coin_lost"), ("50 %", "1–1"))
+        self.assertEqual(self.panel.coin_label.cget("text"),
+                         "Münzwurf 0 von 2 Mal gewonnen (0 %). Zuletzt 2× in Folge verloren")
+        self.assertTrue(any("Münze verloren" in text for text in self.texts(self.panel.inner)))
 
     def test_ranked_rates_decks_and_matches(self):
-        value, record = self.panel.tiles["all"]
-        self.assertEqual((value.cget("text"), record.cget("text")), ("50 %", "1–1 · 2 Matches"))
-        self.assertEqual(self.panel.tiles["first"][0].cget("text"), "100 %")
-        self.assertEqual(self.panel.tiles["second"][0].cget("text"), "0 %")
+        self.pump(0.6)  # die Zahl zählt hoch
+        self.assertEqual((self.panel.hero.value.cget("text"), self.panel.hero.line.cget("text")),
+                         ("50 %", "1 Sieg, 1 Niederlage"))
+        self.assertRegex(self.panel.hero.note.cget("text"), r"^2 Matches, zuletzt .+$")
+        self.assertEqual((self.bar("first"), self.bar("second")), (("100 %", "1–0"), ("0 %", "0–1")))
+        self.assertEqual(self.panel.info_label.winfo_manager(), "")  # nichts zu melden
+        self.panel._set_list("decks")
+        self.assertIn("Ryzeal / Mitsurugi", self.texts(self.panel.inner))
+        self.panel._set_list("matches")
         texts = self.texts(self.panel.inner)
-        self.assertIn("Ryzeal / Mitsurugi", texts)
-        self.assertIn("Ryzeal / Mitsurugi  vs  Snake-Eye", texts)
-        self.assertEqual(texts.count("NIEDERLAGE"), 1)
+        self.assertIn("Ryzeal / Mitsurugi gegen Snake-Eye", texts)
+        self.assertEqual((texts.count("S"), texts.count("N")), (1, 1))
         # Alle Modi
-        self.panel.mode_buttons["all"].invoke()
+        self.panel.mode_segment.invoke("all")
         self.assertEqual(self.settings["WINRATE_MODE"], "all")
-        self.assertEqual(self.panel.tiles["all"][1].cget("text"), "2–1 · 3 Matches")
+        self.assertEqual(self.panel.hero.line.cget("text"), "2 Siege, 1 Niederlage")
 
-    def test_info_line_is_short_and_opponent_numbers_sit_in_columns(self):
-        info = self.panel.info_label.cget("text")
-        self.assertRegex(info, r"^2 Matches · zuletzt .+$")
-        self.assertNotIn("Ergebnis-Bildschirm", info)
-        rows = [w for w in self.panel.inner.winfo_children() if isinstance(w, tk.Frame) and w.winfo_children()
-                and w.winfo_children()[0].cget("anchor") == "e"]
-        self.assertEqual([w.cget("text") for w in rows[0].winfo_children()[:4]],
-                         ["Zweiter", "Erster", "Bilanz", "Gesamt"])  # erste Zeile = Spaltenköpfe
-        self.assertEqual([w.cget("width") for w in rows[1].winfo_children()[:4]], [8, 7, 8, 6])
-        self.assertEqual(self.panel.filter_label.winfo_manager(), "")  # keine Wiederholung der Filter
+    def test_deck_row_filters_and_button_clears_it(self):
+        self.panel._set_list("decks")
+        self.panel.rows[0].command()
+        self.assertEqual(self.panel.selected, "Ryzeal / Mitsurugi")
+        self.assertEqual(self.panel.filter_btn.winfo_manager(), "pack")
+        self.panel.filter_btn.invoke()
+        self.assertIsNone(self.panel.selected)
+        self.assertEqual(self.panel.filter_btn.winfo_manager(), "")
 
-    def test_period_buttons_trend_and_opponents(self):
-        self.panel.mode_buttons["all"].invoke()
-        texts = self.texts(self.panel.inner)
-        self.assertIn("VERLAUF · Winrate im Zeitraum", texts)
-        self.assertIn("GEGEN GEGNER-DECKS (1)", texts)
-        self.assertIn("vs Snake-Eye", texts)
-        # Hover über dem Verlauf zeigt das Match
-        chart = next(w for w in self.panel.inner.winfo_children() if isinstance(w, tk.Canvas))
-        self.root.update()
-        chart.event_generate("<Motion>", x=chart.winfo_width() - 5, y=20)
+    def test_opponent_table_fades_few_matches(self):
+        texts = self.panel.table.texts()
+        self.assertEqual(texts[:4], ["Gesamt", "Bilanz", "Erster", "Zweiter"])
+        self.assertIn("Snake-Eye", texts)
+        self.assertIn("Erst 2 von 5 Matches", self.panel.table.lines[0].faded)
+
+    def test_period_trend_and_result_squares(self):
+        self.panel.mode_segment.invoke("all")
+        self.pump(0.8)
+        self.assertEqual(self.panel.chart.winfo_manager(), "pack")
+        chart = self.panel.chart
+        chart._on_motion(mock.Mock(x=chart.winfo_width() - 5, y=20))
         tip = [chart.itemcget(i, "text") for i in chart.find_withtag("hover") if chart.type(i) == "text"]
-        self.assertTrue(tip and tip[0].startswith("Sieg vs Snake-Eye"), tip)
-        chart.event_generate("<Leave>")
-        self.assertFalse(chart.find_withtag("hover"))
+        self.assertTrue(tip and tip[0].startswith("Sieg gegen Snake-Eye"), tip)
+        self.assertEqual([m.did for m in self.panel.results.matches], ["1", "2", "3"])  # links das älteste
         # Zeitraum
-        self.panel.period_buttons["today"].invoke()
-        self.assertEqual(self.settings["WINRATE_PERIOD"], "today")
-        self.assertEqual(self.panel.filter_label.cget("text"), "")  # ohne Deckwahl keine Wiederholung der Filter
-        self.panel.settings["WINRATE_PERIOD"] = "week"
+        self.panel.period_segment.invoke("week")
+        self.assertEqual(self.settings["WINRATE_PERIOD"], "week")
         mh.store_matches(self.db, mh.parse_history({"58": {"9": entry(9, time.time() - 30 * 86400, mh.WIN)}}))
         self.panel.refresh()
-        self.assertEqual(self.panel.tiles["all"][1].cget("text"), "2–1 · 3 Matches")  # ohne das alte Match
-        self.panel.period_buttons["all"].invoke()
-        self.assertEqual(self.panel.tiles["all"][1].cget("text"), "3–1 · 4 Matches")
+        self.assertEqual(self.panel.hero.line.cget("text"), "2 Siege, 1 Niederlage")  # ohne das alte Match
+        self.panel.period_segment.invoke("all")
+        self.assertEqual(self.panel.hero.line.cget("text"), "3 Siege, 1 Niederlage")
+
+    def test_empty_period_shows_last_day_and_the_way_to_all_matches(self):
+        db = make_db()
+        old = time.time() - 40 * 86400
+        mh.store_matches(db, mh.parse_history({"58": {
+            "1": entry(1, old, mh.WIN), "2": entry(2, old - 60, mh.LOSS), "3": entry(3, old - 5 * 86400, mh.WIN)}}))
+        self.panel.db = db
+        self.panel.period_segment.invoke("week")
+        self.assertEqual(self.panel.hero.line.cget("text"), "Diese Woche noch kein Match")
+        self.assertIn("1 Sieg, 1 Niederlage", self.panel.hero.note.cget("text"))  # nur der letzte Spieltag
+        self.assertEqual(len(self.panel.results.matches), 2)
+        self.assertEqual(self.panel.details.winfo_manager(), "")
+        self.panel.all_btn.invoke()
+        self.assertEqual((self.panel.period, self.panel.all_btn.winfo_manager()), ("all", ""))
+        self.assertEqual(self.panel.hero.line.cget("text"), "2 Siege, 1 Niederlage")
+        self.panel.db = make_db()  # noch gar nichts erfasst
+        self.panel.refresh()
+        self.assertEqual((self.panel.hero.line.cget("text"), self.panel.all_btn.winfo_manager()),
+                         ("Noch keine Matches", ""))
 
     def test_show_deck_in_deck_window(self):
         self.panel._open(self.db.deck_win_stats(mh.RANKED)[0])
@@ -848,7 +879,7 @@ class WinratePanelTest(unittest.TestCase):
 
         def walk(widget):
             for child in widget.winfo_children():
-                if isinstance(child, RoundedButton) and child.cget("text") == "▶ Replay":
+                if isinstance(child, RoundedButton) and child.cget("text") == "Replay":
                     found.append(child)
                 walk(child)
         walk(self.panel.inner)
@@ -859,6 +890,7 @@ class WinratePanelTest(unittest.TestCase):
         import duel_view
         import replay_recorder as rr
         from tests.test_replay import DUEL
+        self.panel._set_list("matches")
         now = time.time()  # fünf Matches innerhalb von 30 Minuten: nur eins gehört zur Aufnahme
         mh.store_matches(self.db, mh.parse_history({"58": {
             "11": entry(11, now - 1500, mh.WIN), "12": entry(12, now - 1200, mh.LOSS),
@@ -876,7 +908,6 @@ class WinratePanelTest(unittest.TestCase):
         with mock.patch.object(duel_view.card_images, "download", return_value=0):
             self.panel.view_duel(2, replay=True)                       # Nachbar im Zeitfenster: keine Aufnahme
             self.assertIsNone(self.panel.duel.replay)
-        self.assertFalse(any("▶ Replay  ·" in t for t in self.texts(self.panel.inner)))
         with mock.patch.object(duel_view.card_images, "download", return_value=0):
             buttons[0].master.event_generate("<Button-1>", x=0, y=0)   # Klick auf die Zeile: nur die Decklisten
             self.root.update()
@@ -896,82 +927,6 @@ class WinratePanelTest(unittest.TestCase):
         self.panel.tracking = False
         self.panel.refresh()
         self.assertIn("Speicher lesen", self.panel.info_label.cget("text"))
-
-    def test_collapsible_coin_section(self):
-        self.assertEqual(self.panel.coin_arrow.cget("text"), "▼")
-        self.assertEqual(self.panel.coin_body.winfo_manager(), "pack")
-        self.assertFalse(self.panel.is_collapsed("coin"))
-
-        # Münzwurf einklappen
-        self.panel.toggle_section("coin")  # Klick auf die Kopfzeile (die Ansicht ist ohne Deck-Fenster nicht sichtbar)
-        self.assertTrue(self.panel.is_collapsed("coin"))
-        self.assertEqual(self.panel.coin_arrow.cget("text"), "▶")
-        self.assertEqual(self.panel.coin_body.winfo_manager(), "")
-        self.assertTrue(self.settings.get("WINRATE_COLLAPSED", {}).get("coin"))
-
-        # Refresh behält eingeklappten Zustand
-        self.panel.refresh()
-        self.assertEqual(self.panel.coin_arrow.cget("text"), "▶")
-        self.assertEqual(self.panel.coin_body.winfo_manager(), "")
-
-        # Münzwurf wieder ausklappen
-        self.panel.toggle_section("coin")
-        self.assertFalse(self.panel.is_collapsed("coin"))
-        self.assertEqual(self.panel.coin_arrow.cget("text"), "▼")
-        self.assertEqual(self.panel.coin_body.winfo_manager(), "pack")
-
-    def test_collapsible_inner_sections(self):
-        self.panel.mode_buttons["all"].invoke()
-        self.panel.refresh()
-        self.panel.win.update()
-
-        # Letzte Matches
-        matches_hdr, matches_arrow = self.panel._section_headers["matches"]
-        self.assertEqual(matches_arrow.cget("text"), "▼")
-        items = [w for w, _ in self.panel._section_items["matches"]]
-        self.assertTrue(items)
-        self.assertTrue(all(w.winfo_manager() == "pack" for w in items))
-
-        # Einklappen
-        matches_hdr.event_generate("<Button-1>", x=0, y=0)
-        self.assertEqual(matches_arrow.cget("text"), "▶")
-        self.assertTrue(self.panel.is_collapsed("matches"))
-        self.assertTrue(all(w.winfo_manager() == "" for w in items))
-
-        # Refresh behält eingeklappten Zustand
-        self.panel.refresh()
-        self.panel.win.update()
-        _, matches_arrow = self.panel._section_headers["matches"]
-        self.assertEqual(matches_arrow.cget("text"), "▶")
-        new_items = [w for w, _ in self.panel._section_items["matches"]]
-        self.assertTrue(all(w.winfo_manager() == "" for w in new_items))
-
-        # Wieder ausklappen
-        self.panel.toggle_section("matches")
-        _, matches_arrow = self.panel._section_headers["matches"]
-        self.assertEqual(matches_arrow.cget("text"), "▼")
-        self.assertFalse(self.panel.is_collapsed("matches"))
-        self.assertTrue(all(w.winfo_manager() == "pack" for w in new_items))
-
-        # Auch Verlauf und Gegner-Decks lassen sich einklappen
-        self.panel.win.update()
-        for key in ("trend", "opponents", "decks"):
-            if key in self.panel._section_headers:
-                hdr, arrow = self.panel._section_headers[key]
-                self.assertEqual(arrow.cget("text"), "▼")
-                hdr.event_generate("<Button-1>", x=0, y=0)
-                self.assertEqual(arrow.cget("text"), "▶")
-                self.assertTrue(self.panel.is_collapsed(key))
-
-    def test_hover_header_changes_color(self):
-        from window_style import GOLD, HIGHLIGHT
-        arrow = self.panel.coin_arrow
-        title = self.panel.coin_title
-        self.assertEqual(arrow.cget("fg"), GOLD)
-        self.panel._hover_header(arrow, title, True)
-        self.assertEqual(arrow.cget("fg"), HIGHLIGHT)
-        self.panel._hover_header(arrow, title, False)
-        self.assertEqual(arrow.cget("fg"), GOLD)
 
 
 class RefreshWinrateTest(unittest.TestCase):

@@ -1,0 +1,123 @@
+"""Bausteine der Kartenwand: Zeilen, Kartenraster, Umschalter, Bewegung, Bilder im Hintergrund."""
+import os
+import tempfile
+import time
+import tkinter as tk
+import unittest
+from unittest import mock
+
+import card_images
+import motion
+from card_grid import CardGrid
+from card_list import CardRow, Row, clip_lines
+from history_panel import cover_cards
+from ui_parts import Field, Segment
+from window_style import BG
+from winrate_parts import chart_range
+
+
+class PureTest(unittest.TestCase):
+    def test_clip_lines_wraps_and_ends_with_an_ellipsis(self):
+        self.assertEqual(clip_lines("Ash Blossom", 20, 2, len), "Ash Blossom")
+        self.assertEqual(clip_lines("Ash Blossom", 8, 2, len), "Ash\nBlossom")
+        clipped = clip_lines("Ash Blossom & Joyous Spring", 8, 2, len).split("\n")
+        self.assertEqual((len(clipped), clipped[-1][-1]), (2, "…"))
+        self.assertTrue(all(len(line) <= 8 for line in clipped), clipped)
+
+    def test_chart_range_ignores_the_jumpy_start(self):
+        self.assertEqual(chart_range([1.0, 0.0, 0.5] + [0.6] * 20), (0.4, 0.8))
+        self.assertEqual(chart_range([0.0, 1.0]), (0.0, 1.0))
+
+    def test_cover_cards_prefer_the_archetypes_then_copies(self):
+        info = mock.Mock
+        infos = {"1": info(archetype="", frame="effect"), "2": info(archetype="Ryzeal", frame="effect"),
+                 "3": info(archetype="Ryzeal", frame="xyz"), "4": info(archetype="", frame="effect")}
+        for cid, name in (("1", "Ash"), ("2", "Ice Ryzeal"), ("3", "Ryzeal Detonator"), ("4", "Droll")):
+            infos[cid].name = name
+        code = "#main\n1\n4\n4\n4\n2\n#extra\n3\n!side\n"
+        self.assertEqual(cover_cards(code, "Ryzeal", infos), ["2", "3", "4"])
+
+
+class WidgetTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.root.configure(bg=BG)
+        self.addCleanup(self.root.destroy)
+        self.photos = card_images.PhotoCache(self.root, (38, 55), tempfile.mkdtemp())
+
+    def pump(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            self.root.update()
+            time.sleep(0.01)
+
+    def test_segment_reports_only_a_changed_choice(self):
+        calls = []
+        segment = Segment(self.root, [("a", "A"), ("b", "B")], "a", calls.append)
+        segment.invoke("a")
+        segment.invoke("b")
+        segment.invoke("b")
+        self.pump(0.4)
+        self.assertEqual((calls, segment.value), (["b"], "b"))
+        self.assertEqual([round(v) for v in segment._mark], list(segment._cells["b"]))  # die Marke ist angekommen
+
+    def test_motion_off_jumps_to_the_end(self):
+        self.addCleanup(motion.set_enabled, True)
+        motion.set_enabled(False)
+        steps = []
+        motion.tween(self.root, 300, steps.append)
+        self.assertEqual(steps[-1], 1.0)
+
+    def test_grid_tile_updates_and_reports_clicks(self):
+        grid, clicks = CardGrid(self.root, self.photos, 1.0, 4), []
+        grid.card("Ash", None, left="3×", on_click=lambda: clicks.append("links"),
+                  on_right_click=lambda: clicks.append("rechts"))
+        grid.finish()
+        grid.update(0, badge=("−1", BG))
+        self.assertIn("−1", grid.texts())
+        grid.click(0)
+        grid.click(0, "on_right_click")
+        self.assertEqual(clicks, ["links", "rechts"])
+
+    def test_row_button_does_not_trigger_the_row(self):
+        calls = []
+        row = CardRow(self.root, Row("Titel", mark=("S", "#00ff00"), action=("Replay", lambda: calls.append("Knopf"))),
+                      None, 1.0, command=lambda: calls.append("Zeile"), height=34)
+        row.draw()
+        self.assertIn("S", row.texts())
+        row.button.invoke()
+        self.assertEqual(calls, ["Knopf"])
+
+    def test_field_hint_disappears_while_typing(self):
+        text = tk.StringVar(master=self.root)
+        field = Field(self.root, text, "Kartenname", 1.0)
+        self.assertEqual(field.hint.winfo_manager(), "place")
+        text.set("ash")
+        self.assertEqual(field.hint.winfo_manager(), "")
+
+    def test_missing_pictures_are_loaded_in_the_background_once(self):
+        folder = tempfile.mkdtemp()
+        ready = []
+
+        def download(codes, folder=folder, **_kwargs):
+            from PIL import Image
+            for code in codes:
+                Image.new("RGB", (59, 86), "red").save(os.path.join(folder, os.path.basename(
+                    card_images.image_path(code, folder))))
+            return len(codes)
+        cache = card_images.PhotoCache(self.root, (38, 55), folder)
+        with mock.patch.object(card_images, "download", side_effect=download):
+            loader = card_images.PictureLoader(self.root, [cache], lambda: ready.append(1))
+            self.assertIsNone(cache.get("14558127"))
+            loader.want(["14558127"])
+            end = time.time() + 5
+            while not ready and time.time() < end:
+                self.pump(0.02)
+            loader.close()
+        self.assertTrue(ready)
+        self.assertIsNotNone(cache.get("14558127"))
+
+
+if __name__ == "__main__":
+    unittest.main()

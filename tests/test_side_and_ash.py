@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 import ash_prio
-from window_style import PANEL, ROLES
+from window_style import PANEL
 import side_profiles
 from card_stats import CardInfo, CardStatsDB, SideProfile
 
@@ -270,22 +270,25 @@ class PanelTest(unittest.TestCase):
         self.addCleanup(panel.close)
         with mock.patch.object(db, "infos", side_effect=OSError("gesperrt")), \
                 mock.patch.object(side_panel, "dlog_changed") as log:
+            panel.names.clear()
             panel._learn_names([DROLL])
         log.assert_called_with("side-names", "[SIDE] Kartennamen nicht geladen: gesperrt")
 
     def test_taking_a_card_out_repaints_only_its_row(self):
-        from side_panel import HIGHLIGHT, SidePanel
+        from side_panel import SidePanel
         zones = {DROLL: "Main", ASH: "Main", MAIN: "Main", FUSION: "Extra"}
         names = {DROLL: "Droll", ASH: "Ash", MAIN: "K", FUSION: "F"}
         panel = SidePanel(self.root, make_db(), "Deck", DECK, zones, names, on_swap=lambda t, l: None,
                           on_close=lambda: None)
         self.addCleanup(panel.close)
-        row, minus, base = panel._out_rows[DROLL]
-        panel.take_out(DROLL)
-        self.assertIs(panel._out_rows[DROLL][0], row)  # keine neue Zeile
-        self.assertEqual((minus.cget("text"), row.cget("bg")), ("−1", HIGHLIGHT))
-        panel.take_out(DROLL, -1)
-        self.assertEqual((minus.cget("text"), row.cget("bg")), ("", base))
+        tiles = panel.out_grid.tiles
+        index = next(i for i, tile in enumerate(tiles) if tile.name == "Droll")
+        others = [tile for i, tile in enumerate(tiles) if i != index]
+        panel.out_grid.click(index, "on_click")
+        self.assertEqual(panel.out_grid.tiles[index].badge[0], "−1")
+        self.assertEqual([tile for i, tile in enumerate(panel.out_grid.tiles) if i != index], others)
+        panel.out_grid.click(index, "on_right_click")
+        self.assertIsNone(panel.out_grid.tiles[index].badge)
 
     def test_ash_panel_uses_card_texts_without_starting_hands(self):
         from ash_panel import AshPrioPanel
@@ -303,14 +306,13 @@ class PanelTest(unittest.TestCase):
                 if panel._result is not None or panel.text_rows:
                     break
             self.pump(0.2)
-        texts = lambda: [w.cget("text") for f in panel.inner.winfo_children()  # noqa: E731
-                         for w in [f, *f.winfo_children(), *[g for c in f.winfo_children() for g in c.winfo_children()]]
-                         if isinstance(w, tk.Label)]
-        self.assertIn("Droll & Lock Bird  ×3", texts())
+        texts = lambda: [t for w in panel.inner.winfo_children()  # noqa: E731
+                         for t in ([w.cget("text")] if isinstance(w, tk.Label) else w.texts())]
+        self.assertIn("Droll & Lock Bird 3×", texts())
         self.assertTrue(any(t.startswith("Ash Blossom trifft: You can add 1") for t in texts()))
         self.assertIn("Ohne Angriffsfläche für Ash Blossom: Lightning Storm", texts())
         self.assertEqual([(name, cid) for name, cid, _ in panel.strip_cards()], [("Droll & Lock Bird", DROLL)])
-        self.assertIn("×3", panel.strip_texts())
+        self.assertIn("3×", panel.strip_texts())
         panel.choose("nibiru")
         self.assertTrue(texts()[0].startswith("Nibiru trifft ab der 5. Beschwörung"))
         self.assertEqual(panel.strip_texts(), [])  # Nibiru: keine Bildleiste
@@ -340,12 +342,6 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(len(panel.sheets), 2)
         self.assertIn("Meine Liste", panel.info_label.cget("text"))
         rows = [w for w in panel.inner.winfo_children()]
-        board = [w for w in rows[0].winfo_children()[0].winfo_children() if "Board" in str(w.cget("text"))][0]
-        panel._show_tip(mock.Mock(x_root=300, y_root=300))
-        self.assertIn("Unterbrechungen", panel._tip.winfo_children()[0].cget("text"))
-        self.assertTrue(board.bind("<Enter>"))
-        panel._hide_tip()
-        self.assertIsNone(panel._tip)
         panel.toggle("Hand 0")
         self.assertEqual(rows, panel.inner.winfo_children()[:len(rows)])  # keine Zeile neu gebaut
         self.assertEqual(panel.inner.pack_slaves()[1], panel._line_box)  # Linie direkt unter ihrer Hand
@@ -359,7 +355,7 @@ class PanelTest(unittest.TestCase):
         panel.toggle("Hand 1")
         self.assertIsNone(panel._line_box)
         panel.choose("nibiru")
-        self.assertEqual(panel.buttons["nibiru"].cget("bg"), ROLES["active"][0])
+        self.assertEqual(panel.picker.value, "nibiru")
 
     def test_ash_panel_shows_the_cards_hit_most_as_images(self):
         from ash_panel import AshPrioPanel
@@ -372,11 +368,11 @@ class PanelTest(unittest.TestCase):
             self.pump(0.05)
             if panel.sheets:
                 break
-        strip = panel.strip_texts()
+        strip = [text.replace("\n", " ") for text in panel.strip_texts()]
         self.assertIn("Branded Fusion", strip)  # ohne Bild: der Name auf der Kartenfläche
-        self.assertIn("3 von 3", strip)
-        self.assertIn("−4,5 Board", strip)  # 5,5 / 4,5 / 3,5
-        self.assertGreater(int(panel.strip.cget("height")), 50)
+        self.assertIn("3×", strip)
+        self.assertIn("−4,5", strip)  # 5,5 / 4,5 / 3,5
+        self.assertGreater(int(panel.strip.canvas.cget("height")), 50)
         panel.sheets.append(panel.sheets[0]._replace(hand="Andere", steps=["Andere Karte: sucht X"]))
         panel.pick("Branded Fusion")
         self.assertEqual(len(panel.inner.winfo_children()), 3)  # nur die Hände, in denen Ash die Karte trifft

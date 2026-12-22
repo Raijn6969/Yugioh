@@ -282,6 +282,8 @@ class PanelTest(unittest.TestCase):
         for child in widget.winfo_children():
             if isinstance(child, tk.Label):
                 result.append(child.cget("text"))
+            elif hasattr(child, "texts"):  # Table
+                result += child.texts()
             result += self.texts(child)
         return result
 
@@ -296,19 +298,26 @@ class PanelTest(unittest.TestCase):
 
     def test_stats_of_the_month(self):
         panel = self.open(now=at(10, 2))
+        self.pump(0.6)  # die Zahl zählt hoch
+        self.assertEqual(panel.hero.value.cget("text"), "56 %")   # 5 Siege aus 9
         texts = self.texts(panel.inner)
-        self.assertIn("56 %", texts)                              # 5 Siege aus 9
-        self.assertIn("5–4 · 9 Matches", texts)
-        for expected in ("MÜNZWURF", "Ryzeal", "57 % · 4–3 · 7 Matches", "Bestes Matchup: Snake-Eye",
-                         "Schlechtestes: Sky Striker", "4 in Folge", "3 in Folge", "Di 01.09. · 4–0 · 4 Matches",
-                         "Matches im Monat"):
-            self.assertTrue(any(expected in t for t in texts), (expected, texts))
+        self.assertTrue(any(t.startswith("9 Matches, Münzwurf") for t in texts), texts)
+        for expected in ("Ryzeal", "57 %", "4–3", "Am besten gegen: Snake-Eye", "Am schwersten gegen: Sky Striker",
+                         "4 in Folge", "3 in Folge", "Di 01.09., 4–0, 4 Matches"):
+            self.assertIn(expected, texts)
         self.assertEqual(panel.mode_label_widget.cget("text"), "Ranked")
         self.assertEqual(panel.status_label.winfo_manager(), "")  # keine leere Statuszeile
         self.settings["WINRATE_MODE"] = "all"
         panel.refresh()
         self.assertEqual(panel.mode_label_widget.cget("text"), "alle Modi")
-        self.assertIn("60 %", self.texts(panel.inner))             # 6 Siege aus 10 Duellen
+        self.pump(0.6)
+        self.assertEqual(panel.hero.value.cget("text"), "60 %")   # 6 Siege aus 10 Duellen
+
+    def pump(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            self.root.update()
+            time.sleep(0.01)
 
     def test_browse_months_but_not_into_the_future_or_before_the_first_duel(self):
         panel = self.open()                         # Oktober
@@ -358,6 +367,7 @@ class PanelTest(unittest.TestCase):
         winrate = WinratePanel(self.root, self.db, self.settings, lambda: None, on_open=lambda *a: None,
                                on_close=lambda: None, tracking=True)
         self.addCleanup(winrate.close)
+        winrate.header_buttons(tk.Frame(self.root, bg="#000000"))  # sonst baut sie das Deck-Fenster
         self.root.update()
         winrate.review_btn.invoke()
         self.assertIsNotNone(winrate.review)

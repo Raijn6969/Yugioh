@@ -21,7 +21,6 @@ from card_stats import CardInfo, CardStatsDB, HandtrapInfo, StarterInfo
 from draw_odds import p_at_least, p_exactly
 from handtrap_rules import classify_handtrap
 from starter_rules import classify
-from window_style import GOLD
 
 try:
     import tkinter as tk
@@ -886,7 +885,7 @@ class ExtrasPanelTest(unittest.TestCase):
         self.open("Verlauf")
         history = self.panel.history
         self.assertEqual((len(history.entries), len(history.rows)), (60, history_panel.SHOWN))
-        self.assertEqual(history.count_label.cget("text"), "60 Decks – das letzte oben")
+        self.assertEqual(history.note.get(), "60 Decks, das letzte oben")
         labels = [w.cget("text") for w in history.inner.winfo_children() if isinstance(w, tk.Label)]
         self.assertEqual(labels, ["+ 10 weitere – Suche nutzen"])
 
@@ -903,12 +902,9 @@ class ExtrasPanelTest(unittest.TestCase):
         history = self.panel.history
         self.assertEqual([e.name for e in history.entries], ["lukias"])
         with mock.patch.object(extras_panel.threading, "Thread", ImmediateThread):
-            history.action_buttons["Laden"].invoke()
-            self.assertIn("Bitte Deck auswählen", history.count_label.cget("text"))  # nichts gewählt
-            self.assertIsNotNone(self.panel.history)
             history._select(history.entries[0].id)  # Klick auf die Zeile
             self.assertIsNotNone(self.panel.history)  # wählt nur aus
-            history.action_buttons["Laden"].invoke()
+            history.action_buttons["Ansehen"].invoke()
         self.pump(0.1)
         self.assertIsNone(self.panel.history)
         analysis = self.panel.analysis
@@ -939,16 +935,13 @@ class ExtrasPanelTest(unittest.TestCase):
         self.open("Verlauf")
         history = self.panel.history
         self.pump(0.1)
-        history.action_buttons["Kopieren"].invoke()
-        self.assertEqual(copied, [])
-        self.assertEqual((history.count_label.cget("text"), history.selected), ("Bitte Deck auswählen", None))
         first, second = history.entries
+        self.assertEqual(history.selected, first.id)  # das oberste ist schon gewählt
         history._select(second.id)
-        self.assertIn("Deck", history.count_label.cget("text"))  # Meldung weg
-        self.assertEqual(history._rows_by_id[second.id][0].cget("highlightbackground"), GOLD)  # sichtbar gewählt
-        self.assertNotEqual(history._rows_by_id[first.id][0].cget("highlightbackground"), GOLD)
-        history.action_buttons["Kopieren"].invoke()
+        self.assertEqual([history._rows_by_id[e.id].selected for e in (first, second)], [False, True])
+        history.action_buttons["Code kopieren"].invoke()
         self.assertEqual(copied, [second.code])
+        self.assertIn("Kopiert", history.action_buttons["Code kopieren"].cget("text"))
         history.query.set("zzz")  # Suche: gewähltes Deck nicht mehr sichtbar
         history.refresh()
         self.assertIsNone(history.selected)
@@ -962,7 +955,7 @@ class ExtrasPanelTest(unittest.TestCase):
         with mock.patch("history_panel.ask_choice", return_value=True):
             history.action_buttons["Löschen"].invoke()
         self.assertEqual([e.id for e in history.entries], [second.id])
-        self.assertIsNone(history.selected)
+        self.assertEqual(history.selected, second.id)
 
     def test_pending_search_timer_is_cancelled_by_refresh_and_close(self):
         self.open("Verlauf")
@@ -1003,7 +996,7 @@ class ExtrasPanelTest(unittest.TestCase):
         chosen = history.entries[20].id
         history._select(chosen)
         with mock.patch.object(extras_panel.threading, "Thread", ImmediateThread):
-            history.action_buttons["Laden"].invoke()
+            history.action_buttons["Ansehen"].invoke()
         self.pump(0.2)
         self.assertEqual(self.panel.back_btn.winfo_manager(), "pack")
         self.panel.back_btn.invoke()

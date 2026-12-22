@@ -102,7 +102,8 @@ class OptionsView:
         s = self.s
         line = tk.Frame(body, bg=BG)
         line.pack(fill=tk.X, pady=(int(18 * s), int(5 * s)))
-        tk.Label(line, text=row["title"], fg=TEXT, bg=BG, font=font(SIZE_TITLE, s, bold=True), padx=0, bd=0).pack(side=tk.LEFT)
+        tk.Label(line, text=row["title"], fg=TEXT, bg=BG, font=font(SIZE_TITLE, s, bold=True), padx=0, bd=0).pack(
+            side=tk.LEFT)
         if row["hint"]:
             tk.Label(line, text=row["hint"], fg=MUTED, bg=BG, font=font(SIZE_SMALL, s)).pack(
                 side=tk.LEFT, padx=(int(8 * s), 0), pady=(int(3 * s), 0))
@@ -142,7 +143,8 @@ class OptionsView:
             toggle.pack(side=tk.RIGHT, pady=int(8 * s))
             texts = tk.Frame(line, bg=BG)
             texts.pack(side=tk.LEFT, pady=int(5 * s))
-            parts = [tk.Label(texts, text=label, fg=TEXT, bg=BG, font=font(SIZE_TEXT, s, bold=True), padx=0, pady=0, bd=0)]
+            parts = [tk.Label(texts, text=label, fg=TEXT, bg=BG, font=font(SIZE_TEXT, s, bold=True), padx=0,
+                              pady=0, bd=0)]
             parts += [tk.Label(texts, text=text, fg=MUTED, bg=BG, font=font(SIZE_SMALL, s), padx=0, pady=0, bd=0)
                       for text in hint]
             for part in parts:

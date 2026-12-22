@@ -1,5 +1,5 @@
 """
-Combos (Button "Combos" im Deck-Fenster): die Community-Combos von Master Duel Meta zum angezeigten Deck.
+Combos (Symbolleiste im Deck-Fenster): die Community-Combos von Master Duel Meta zum angezeigten Deck.
 
 Die Liste zeigt je Combo die Startkarten als kleine Bilder, die Starthand, die Chance darauf (als Erster, 5 Karten) und
 fehlende Karten; standardmäßig nur die Combos, die das Deck spielen kann. Klick auf eine Combo zeigt die ganze Linie:
@@ -23,17 +23,18 @@ from urllib.parse import quote
 import card_images
 import mdm_combos
 from card_grid import CardGrid
+from card_list import CardRow, ROW_CARD, Row
 from card_stats import name_key
-from dark_scrollbar import DarkScrollbar, bind_wheel
 from history_panel import when
-from rounded_button import RoundedButton
-from window_style import (SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, font, BG, PANEL, TEXT, MUTED, GOLD, INFO, GOOD, WARN, BAD,
-                          ROW_ALT, PRIMARY, NEUTRAL)
+from rounded_button import RoundedButton, icon_button
+from ui_parts import EDGE_PAD, ScrollFrame, Segment, Skeleton, add_tip, card_tip
+from window_style import (BAD, BG, GOOD, INFO, MUTED, PANEL, SIZE_HEAD, SIZE_SMALL, SIZE_TEXT, TEXT, WARN,
+                          font)
 
 POLL_MS = 100
 COLUMNS = 6             # Startkarten pro Reihe in der Detailansicht
 CARD_SIZE = (66, 96)    # Bildgröße bei 1080p: Starthand in der Detailansicht
-LIST_SIZE = (34, 50)    # … Startkarten in der Liste
+REFRESH = "\uE72C"      # Symbol "Aktualisieren"
 STEP_SIZE = (46, 67)    # … Karten der Schritte und des Endboards
 MAX_LIST_CARDS = 5      # Startkarten, die die Zeile der Liste als Bilder zeigt
 INDENT = 14             # Einrückung je Ebene bei 1080p
@@ -158,63 +159,69 @@ class ComboPanel:
         self._thread: Optional[threading.Thread] = None
         self._poll_job = None
         self.s = s = max(1.0, master.winfo_screenheight() / 1080.0)
-        self.font = font(SIZE_TEXT, s)
         self.font_bold = font(SIZE_TEXT, s, bold=True)
         self.font_small = font(SIZE_SMALL, s)
         self.font_small_bold = font(SIZE_SMALL, s, bold=True)
-        self.font_head = font(SIZE_TITLE, s, bold=True)
+        self.skeleton: Optional[Skeleton] = None
+        self.refresh_btn: Optional[RoundedButton] = None
         self.photos, self.small, self.step_photos = (
             card_images.PhotoCache(master, (int(w * s), int(h * s)), image_folder)
-            for w, h in (CARD_SIZE, LIST_SIZE, STEP_SIZE))
+            for w, h in (CARD_SIZE, ROW_CARD, STEP_SIZE))
 
         self.win = tk.Frame(master, bg=BG)  # Ansicht im Deck-Fenster (extras_panel packt sie)
+        self.note = tk.StringVar(master=self.win, value="von Master Duel Meta")
         self._build()
         self.load()
 
     # ── Aufbau ──
+    def header_buttons(self, parent: tk.Misc) -> None:
+        self.refresh_btn = icon_button(parent, REFRESH, lambda: self.load(refresh=True), self.s)
+        self.refresh_btn.pack()
+        add_tip(self.refresh_btn, "Combos neu laden", self.s)
+
     def _build(self) -> None:
         s = self.s
-        body = tk.Frame(self.win, bg=BG, padx=int(12 * s), pady=int(8 * s))
-        body.pack(fill=tk.BOTH, expand=True)
-        top = tk.Frame(body, bg=BG)
-        top.pack(fill=tk.X)
-        self.refresh_btn = RoundedButton(top, text="Aktualisieren", command=lambda: self.load(refresh=True),
-                                         role="neutral", font=self.font_small, padx=int(8 * s),
-                                         pady=int(3 * s), radius=int(6 * s))
-        self.refresh_btn.pack(side=tk.RIGHT)
-        self.status_label = tk.Label(top, text="", fg=INFO, bg=BG, font=self.font_small, anchor="w",
-                                     justify=tk.LEFT, wraplength=int(380 * s))
-        self.status_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.type_row = tk.Frame(body, bg=BG)  # Umschalten zwischen den Deck-Typen (Hybrid-Decks)
-        self.type_row.pack(fill=tk.X, pady=(int(4 * s), 0))
-        self.bar = tk.Frame(body, bg=BG)       # Liste: Filter · Detail: Zurück / Master Duel Meta
-        self.bar.pack(fill=tk.X, pady=(int(4 * s), int(4 * s)))
+        edge = (0, int(EDGE_PAD * s))
+        self.status_label = tk.Label(self.win, text="", fg=INFO, bg=BG, font=self.font_small, anchor="w",
+                                     justify=tk.LEFT, wraplength=int(450 * s), padx=0, bd=0)
+        self.bar = tk.Frame(self.win, bg=BG)       # Liste: Umschalter · Detail: Zurück / Master Duel Meta
+        self.bar.pack(fill=tk.X, padx=edge, pady=(0, int(6 * s)))
         # Hinweis unten zuerst packen, damit ihn die Liste (füllt den Rest) nicht verdrängt
-        tk.Label(body, text="Chance = alle genannten Startkarten in 5 Karten.", fg=MUTED, bg=BG,
-                 font=self.font_small, anchor="w", justify=tk.LEFT, wraplength=int(490 * s)).pack(
-            side=tk.BOTTOM, fill=tk.X, pady=(int(4 * s), 0))
+        self.footer = tk.Label(self.win, text="", fg=MUTED, bg=BG, font=self.font_small, anchor="w", justify=tk.LEFT,
+                               wraplength=int(450 * s), padx=0, bd=0)
+        self.footer.pack(side=tk.BOTTOM, fill=tk.X, padx=edge, pady=(int(8 * s), 0))
+        self.area = ScrollFrame(self.win, s)
+        self.area.pack(fill=tk.BOTH, expand=True)
+        self.canvas, self.inner = self.area.canvas, self.area.inner
 
-        frame = tk.Frame(body, bg=BG)
-        frame.pack(fill=tk.BOTH, expand=True)
-        self.canvas = tk.Canvas(frame, bg=BG, highlightthickness=0, bd=0)
-        scroll = DarkScrollbar(frame, command=self.canvas.yview, bg=BG, scale=self.s)
-        self.canvas.config(yscrollcommand=scroll.set)
-        scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.inner = tk.Frame(self.canvas, bg=BG)
-        self._inner_id = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
-        self.inner.bind("<Configure>", lambda e: self.canvas.config(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._inner_id, width=e.width))
-        bind_wheel(self.canvas)
+    def _status(self, text: str, color: str) -> None:
+        """Meldung über der Liste (lädt, Fehler, nichts gefunden); leer = weg."""
+        self.status_label.config(text=text, fg=color)
+        if text:
+            self.status_label.pack(fill=tk.X, before=self.bar, pady=(0, int(6 * self.s)))
+        else:
+            self.status_label.pack_forget()
+
+    def _loading(self, on: bool) -> None:
+        """Graue Platzhalter über der Liste, solange geladen wird."""
+        if self.refresh_btn is not None and self.refresh_btn.winfo_exists():
+            self.refresh_btn.config(state=tk.DISABLED if on else tk.NORMAL)
+        if on and self.skeleton is None:
+            self.skeleton = Skeleton(self.win, "rows", self.s)
+            self.skeleton.place(in_=self.area, x=0, y=0, relwidth=1, width=-int(EDGE_PAD * self.s), relheight=1)
+        elif not on and self.skeleton is not None:
+            self.skeleton.stop()
+            self.skeleton = None
 
     # ── Laden (Hintergrund) ──
     def load(self, refresh: bool = False) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
         if not self.archetypes:
-            self.status_label.config(text="Keine Archetypen im Deck erkannt – keine Combos zu suchen.", fg=WARN)
+            self._status("Keine Archetypen im Deck erkannt – keine Combos zu suchen.", WARN)
             return
-        self.status_label.config(text=f"Lade Combos zu {', '.join(self.archetypes)} …", fg=INFO)
+        self._status(f"Lade Combos zu {', '.join(self.archetypes)} …", INFO)
+        self._loading(True)
         self._thread = threading.Thread(target=self._worker, args=(refresh,), daemon=True)
         self._thread.start()
         self._poll()
@@ -305,14 +312,16 @@ class ComboPanel:
             self._poll_job = self.win.after(POLL_MS, self._poll)
             return
         result, self._result = self._result, None
+        self._loading(False)
         if isinstance(result, str):
-            self.status_label.config(text=result, fg=BAD)
+            self._status(result, BAD)
             return
         self.sets, self.shown_type, self.detail = result, 0, None
         if not result:
-            self.status_label.config(text=f"Keine Combos gefunden zu {', '.join(self.archetypes)}.", fg=WARN)
+            self._status(f"Keine Combos gefunden zu {', '.join(self.archetypes)}.", WARN)
             self._clear()
             return
+        self._status("", INFO)
         self.render()
         if self._image_job is None:
             self._poll_images()  # meldet, wenn der Worker die Bilder der Liste geladen hat
@@ -326,11 +335,11 @@ class ComboPanel:
         self.grid = None
         self.canvas.yview_moveto(0)
 
-    def _button(self, parent: tk.Misc, text: str, command, bg: str = NEUTRAL) -> RoundedButton:
+    def _button(self, text: str, command) -> RoundedButton:
         s = self.s
-        button = RoundedButton(parent, text=text, command=command, bg=bg, font=self.font_small, padx=int(8 * s),
-                               pady=int(2 * s), radius=int(6 * s))
-        button.pack(side=tk.LEFT, padx=(0, int(6 * s)))
+        button = RoundedButton(self.bar, text=text, command=command, role="neutral", font=self.font_bold,
+                               padx=int(12 * s), pady=int(4 * s))
+        button.pack(side=tk.LEFT, padx=(0, int(8 * s)))
         return button
 
     def render(self) -> None:
@@ -341,76 +350,58 @@ class ComboPanel:
         self.detail = None
         combo_set, matches = self.sets[self.shown_type]
         playable = sum(1 for m in matches if not m.missing)
-        self.status_label.config(
-            text=f"Master Duel Meta · {combo_set.deck_type}: {len(matches)} Combos, "
-                 f"{playable} mit deinem Deck spielbar · Stand {when(combo_set.fetched_at)}", fg=MUTED)
-        for child in self.type_row.winfo_children():
-            child.destroy()
-        if len(self.sets) > 1:
-            tk.Label(self.type_row, text="Combos zu:", fg=MUTED, bg=BG, font=self.font_small).pack(side=tk.LEFT)
-            for i, (other, _) in enumerate(self.sets):
-                RoundedButton(self.type_row, text=other.deck_type, command=lambda i=i: self.show_type(i),
-                              role="active" if i == self.shown_type else "neutral", font=self.font_small,
-                              padx=int(8 * s), pady=int(2 * s), radius=int(6 * s)).pack(side=tk.LEFT,
-                                                                                       padx=(int(6 * s), 0))
         self._clear()
-        self.filter_btn = self._button(self.bar, "Nur spielbare" if self.only_playable else "Alle", self.toggle_filter)
+        self.type_segment = Segment(self.bar, [(i, c.deck_type) for i, (c, _) in enumerate(self.sets)],
+                                    self.shown_type, self.show_type, s)
+        self.filter_segment = Segment(self.bar, [(True, f"Spielbar {playable}"), (False, f"Alle {len(matches)}")],
+                                      self.only_playable, self.show_filter, s)
+        wide = self.type_segment.total + self.filter_segment.total > int(450 * s)  # viele Deck-Typen: untereinander
+        self.type_segment.pack(side=tk.TOP if wide else tk.LEFT, anchor="w", pady=(0, int(6 * s) if wide else 0))
+        self.filter_segment.pack(side=tk.TOP if wide else tk.RIGHT, anchor="w")
+        self.footer.config(text=f"Prozent: alle Startkarten sind unter den ersten 5 Karten. "
+                                f"Stand {when(combo_set.fetched_at)}")
+        self._fill()
+
+    def _fill(self) -> None:
+        """Die Zeilen der Liste (nach dem Filter)."""
+        self._hide_tip()
+        for child in self.inner.winfo_children():
+            child.destroy()
+        self.canvas.yview_moveto(0)
+        _, matches = self.sets[self.shown_type]
         self.visible = [m for m in matches if not (self.only_playable and m.missing)]
         if not self.visible:
-            tk.Label(self.inner, text="Keine Combo mit deinem Deck spielbar – „Alle“ zeigt auch die anderen.",
-                     fg=WARN, bg=BG, font=self.font_small, anchor="w", justify=tk.LEFT,
-                     wraplength=int(460 * s)).pack(fill=tk.X, pady=int(6 * s))
+            tk.Label(self.inner, text="Keine Combo ist mit deinem Deck spielbar. „Alle“ zeigt auch die anderen.",
+                     fg=MUTED, bg=BG, font=self.font_small, justify=tk.CENTER,
+                     wraplength=int(400 * self.s)).pack(fill=tk.X, pady=int(24 * self.s))
         for i, match in enumerate(self.visible):
             self._row(i, match)
 
     def _row(self, index: int, match: mdm_combos.ComboMatch) -> None:
-        """Eine Zeile auf einer Zeichenfläche: links die Startkarten als Bilder, rechts Titel, Chance und Fehlendes."""
-        s = self.s
+        """Eine Zeile: links die Startkarten als Bilder, daneben Titel und Starthand, rechts Chance und Stimmen."""
         combo = match.combo
-        pad = int(6 * s)
-        width = int(466 * s)
-        w, h = self.small.size
-        canvas = tk.Canvas(self.inner, bg=ROW_ALT if index % 2 else BG, highlightthickness=0, bd=0, width=width,
-                           height=1, cursor="hand2")
-        canvas.pack(fill=tk.X)
-        x = pad
-        for card in combo.start[:MAX_LIST_CARDS]:
-            photo = self.small.get(self.passcodes.get(name_key(card.name))) if card.name else None
-            if photo is not None:
-                canvas.create_image(x, pad, image=photo, anchor="nw")
-            else:  # Platzhalter ("beliebig …") bzw. Bild fehlt noch
-                canvas.create_rectangle(x, pad, x + w, pad + h, fill=PANEL, outline="")
-                attrs = attributes(card.generic) if not card.name else []
-                if 1 <= len(attrs) <= 2:  # Attributsymbol(e) mittig, bei zwei übereinander
-                    size = min(w - int(4 * s), (h - int(6 * s)) // len(attrs))
-                    top = pad + (h - size * len(attrs)) // 2
-                    for i, (attribute, crossed) in enumerate(attrs):
-                        draw_attribute(canvas, x + (w - size) // 2, top + i * size, size, attribute, crossed, s)
-                else:
-                    canvas.create_text(x + w // 2, pad + h // 2, text="?" if not card.name else "", fill=MUTED,
-                                       font=self.font_bold)
-            x += w + int(3 * s)
-        left = x + int(5 * s) if combo.start else pad
-        right = width - pad
+        cards = combo.start[:MAX_LIST_CARDS]
 
-        def text(x, y, value, color, font, anchor="nw", wrap=0):
-            item = canvas.create_text(x, y, text=value, fill=color, font=font, anchor=anchor, width=wrap)
-            return canvas.bbox(item)
+        def placeholder(canvas, i, x, y, w, h) -> None:
+            """„beliebig …“: Attributsymbol(e) mittig, bei zwei übereinander; sonst ein Fragezeichen."""
+            if cards[i].name:
+                return  # Bild fehlt noch
+            attrs = attributes(cards[i].generic)
+            if 1 <= len(attrs) <= 2:
+                size = min(w - int(6 * self.s), (h - int(6 * self.s)) // len(attrs))
+                top = y + (h - size * len(attrs)) // 2
+                for j, (attribute, crossed) in enumerate(attrs):
+                    draw_attribute(canvas, x + (w - size) // 2, top + j * size, size, attribute, crossed, self.s)
+            else:
+                canvas.create_text(x + w // 2, y + h // 2, text="?", fill=MUTED, font=self.font_bold)
 
-        votes = text(right, pad, f"▲ {combo.votes}", MUTED, self.font_small, "ne")
-        title = text(left, pad, combo.title, TEXT, self.font_bold, wrap=votes[0] - left - int(24 * s))
-        if combo.featured:
-            text(title[2] + int(4 * s), pad, "★", GOLD, self.font_bold)
-        y = title[3] + int(2 * s)
-        odds, color = odds_text(match.odds)
-        chance = text(right, y, odds, color, self.font_small_bold, "ne")
-        hand = (text(left, y, hand_text(combo), MUTED, self.font_small, wrap=chance[0] - left - pad)
-                if not repeats_title(combo) else chance)
-        y = max(hand[3], chance[3]) + int(2 * s)
-        if match.missing:
-            y = text(left, y, "Fehlt: " + ", ".join(match.missing), WARN, self.font_small, wrap=right - left)[3]
-        canvas.config(height=max(y, pad + h) + pad)
-        canvas.bind("<Button-1>", lambda e, i=index: self.show_combo(i))
+        votes = f"{combo.votes} Stimme" if combo.votes == 1 else f"{combo.votes} Stimmen"
+        CardRow(self.inner, Row(
+            combo.title, "" if repeats_title(combo) else hand_text(combo), star=combo.featured,
+            warn="Fehlt: " + ", ".join(match.missing) if match.missing else "",
+            pictures=[self.passcodes.get(name_key(c.name)) if c.name else None for c in cards],
+            placeholder=placeholder, right="–" if match.odds is None else f"{match.odds * 100:.0f} %",
+            right_note=votes), self.small, self.s, command=lambda: self.show_combo(index)).pack(fill=tk.X)
 
     def show_combo(self, index: int) -> None:
         """Detailansicht der Combo (Index in der angezeigten Liste); fehlende Bilder kommen danach nach."""
@@ -425,11 +416,11 @@ class ComboPanel:
         match = self.detail
         combo = match.combo
         self._clear()
-        self._button(self.bar, "← Zurück", self.back)
-        self._button(self.bar, "Im Browser öffnen", self.open_site, PRIMARY)
-        self._label(combo.title, self.font_head, TEXT)
+        self._button("Zurück zur Liste", self.back)
+        self._button("Im Browser öffnen", self.open_site)
+        self._label(combo.title, font(SIZE_HEAD, self.s, bold=True), TEXT)
         info = [f"von {combo.author}"] if combo.author else []
-        self._label(" · ".join(info + [f"▲ {combo.votes}"] + ([f"Stand {date_text(combo.updated)}"]
+        self._label(" · ".join(info + [f"{combo.votes} Stimmen"] + ([f"Stand {date_text(combo.updated)}"]
                                                               if combo.updated else [])), self.font_small, MUTED)
         odds, color = odds_text(match.odds)
         self._label(odds if repeats_title(combo) else f"Starthand: {hand_text(combo)}  ·  {odds}",
@@ -438,37 +429,35 @@ class ComboPanel:
             self._label("Fehlt: " + ", ".join(match.missing), self.font_small, WARN)
         self._hand(combo)
         if combo.steps:
-            self._section("SCHRITTE")
+            self._section("Schritte")
             self._steps(combo.steps)
         if combo.end:
-            self._section("ENDBOARD")
+            self._section("Endboard")
             self._entries(combo.end, connectors=False)
         if combo.vs_handtraps:
-            self._section("SPIELT DURCH")
+            self._section("Spielt durch")
             self._label(", ".join(combo.vs_handtraps), self.font_small, TEXT)
 
     def _label(self, text: str, font: tuple, color: str, pady=(0, 0), indent: int = 0) -> None:
         s = self.s
-        tk.Label(self.inner, text=text, fg=color, bg=BG, font=font, anchor="w", justify=tk.LEFT,
+        tk.Label(self.inner, text=text, fg=color, bg=BG, font=font, anchor="w", justify=tk.LEFT, padx=0, bd=0,
                  wraplength=int(460 * s) - indent).pack(fill=tk.X, padx=(indent, 0), pady=pady)
 
     def _section(self, title: str) -> None:
-        self._label(title, self.font_small_bold, GOLD, (int(10 * self.s), int(2 * self.s)))
+        self._label(title, self.font_bold, TEXT, (int(14 * self.s), int(4 * self.s)))
 
     def _hand(self, combo: mdm_combos.Combo) -> None:
         """Benannte Startkarten als Kartenbilder, Platzhalter als Text darunter."""
         s = self.s
         cards = [c for c in combo.start if c.name]
         if cards:
-            self._section("STARTHAND")
+            self._section("Starthand")
             holder = tk.Frame(self.inner, bg=BG)
             holder.pack(fill=tk.X)
-            grid = self.grid = CardGrid(holder, BG, PANEL, TEXT, self.photos, s, COLUMNS, self.font_small_bold, GOLD,
-                                        self.font_small, scrollable=False)
+            grid = self.grid = CardGrid(holder, self.photos, s, COLUMNS, scrollable=False)
             for card in cards:
-                grid.card(card.name, self.passcodes.get(name_key(card.name)), [])
+                grid.card(card.name, self.passcodes.get(name_key(card.name)))
             grid.finish()
-            grid.canvas.config(height=grid.y + int(4 * s))
         for card in combo.start:
             if not card.name:
                 self._placeholder(card)
@@ -492,7 +481,7 @@ class ComboPanel:
                  wraplength=int(430 * s) - len(attrs) * (size + gap)).pack(side=tk.LEFT, fill=tk.X)
 
     def _steps(self, steps: List[mdm_combos.Step]) -> None:
-        colors = {"cond": INFO, "branch": GOLD}
+        colors = {"cond": WARN, "branch": TEXT}
         for level, kind, item, number in walk_steps(steps):
             indent = int(INDENT * self.s) * level
             if kind == "step":
@@ -568,19 +557,9 @@ class ComboPanel:
         canvas.config(height=bottom + int(2 * s))
 
     def _show_tip(self, event, name: str, detail: str) -> None:
-        """Kleines Fenster mit Kartenname und Aktion neben der Maus."""
+        """Kartenname und Aktion neben der Maus."""
         self._hide_tip()
-        s = self.s
-        tip = tk.Toplevel(self.win, bg=GOLD)
-        tip.overrideredirect(True)
-        tip.wm_attributes("-topmost", True)
-        box = tk.Frame(tip, bg=PANEL, padx=int(8 * s), pady=int(4 * s))
-        box.pack(padx=1, pady=1)
-        tk.Label(box, text=name, fg=TEXT, bg=PANEL, font=self.font_bold, anchor="w").pack(fill=tk.X)
-        if detail:
-            tk.Label(box, text=detail, fg=MUTED, bg=PANEL, font=self.font_small, anchor="w").pack(fill=tk.X)
-        tip.geometry(f"+{event.x_root + int(14 * s)}+{event.y_root + int(14 * s)}")
-        self._tip = tip
+        self._tip = card_tip(self.win, event, name, detail, self.s)
 
     def _hide_tip(self) -> None:
         if self._tip is not None:
@@ -590,13 +569,16 @@ class ComboPanel:
     def back(self) -> None:
         self.render()
 
-    def toggle_filter(self) -> None:
-        self.only_playable = not self.only_playable
-        self.render()
+    def show_filter(self, only_playable: bool) -> None:
+        self.only_playable = only_playable
+        self._fill()  # die Umschalter bleiben stehen, die Marke gleitet
 
     def show_type(self, index: int) -> None:
         self.shown_type = index
-        self.render()
+        _, matches = self.sets[index]
+        self.filter_segment.set_options([(True, f"Spielbar {sum(1 for m in matches if not m.missing)}"),
+                                         (False, f"Alle {len(matches)}")])
+        self._fill()
 
     def open_site(self) -> None:
         """Deck-Typ auf Master Duel Meta im Browser (nur auf Klick)."""
@@ -614,6 +596,7 @@ class ComboPanel:
             return
         self.closed = True
         self._hide_tip()
+        self._loading(False)
         for job in (self._poll_job, self._image_job):
             if job is not None:
                 try:

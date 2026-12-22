@@ -166,6 +166,12 @@ class RoundedButton(tk.Label):
         super().configure(image=self._image, text=self._opts["text"], fg=fg,
                           width=width, height=height, cursor="arrow" if self._opts["state"] == "disabled" else "hand2")
 
+    def set_background(self, color: str) -> None:
+        """Farbe hinter den runden Ecken (wenn die Fläche darunter ihre Farbe wechselt)."""
+        self._background = color
+        super().configure(bg=color)
+        self._redraw()
+
     def _set_glow(self, value: float):
         self._glow = value
         self._redraw()

@@ -6,6 +6,7 @@ darum, Bilder lokal zu speichern statt sie immer wieder abzurufen. Danach geht a
 """
 
 import os
+import queue
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -96,6 +97,15 @@ def download(passcodes: Iterable[str], session=None, folder: str = FOLDER) -> in
             session.close()
 
 
+def load_resized(passcode: str, size: Tuple[int, int], folder: str = FOLDER):
+    """Gespeichertes Bild verkleinert (PIL) oder None."""
+    try:
+        with Image.open(image_path(passcode, folder)) as image:
+            return image.convert("RGB").resize(size, Image.LANCZOS)
+    except (OSError, ValueError):
+        return None
+
+
 class PhotoCache:
     """Geladene Bilder für Tk (in einer Größe); hält die Referenzen, sonst räumt Python sie weg."""
 
@@ -103,6 +113,7 @@ class PhotoCache:
         self.master, self.size, self.folder = master, size, folder
         self._photos: Dict[str, object] = {}
         self._prepared: Dict[str, object] = {}  # schon verkleinert (im Hintergrund), noch kein PhotoImage
+        self.lazy = False  # True: nie selbst von der Platte lesen, ein PictureLoader liefert die Bilder
 
     def get(self, passcode: Optional[str]):
         """PhotoImage oder None (kein Bild vorhanden)."""
@@ -122,11 +133,12 @@ class PhotoCache:
                     self._prepared[passcode] = resized
 
     def _load(self, passcode: str):
-        try:
-            with Image.open(image_path(passcode, self.folder)) as image:
-                return image.convert("RGB").resize(self.size, Image.LANCZOS)
-        except (OSError, ValueError):
-            return None
+        return None if self.lazy else load_resized(passcode, self.size, self.folder)
+
+    def accept(self, passcode: str, image) -> None:
+        """Fertig verkleinertes Bild übernehmen (vom PictureLoader)."""
+        self._photos.pop(passcode, None)
+        self._prepared[passcode] = image
 
     def forget_missing(self) -> None:
         """Bilder, die noch fehlten, beim nächsten get() erneut von der Platte lesen (inzwischen geladen)."""
@@ -135,3 +147,73 @@ class PhotoCache:
     def missing(self, passcodes) -> list:
         """Passcodes ohne gespeichertes Bild."""
         return [p for p in passcodes if p and not os.path.exists(image_path(p, self.folder))]
+
+
+def _fetch(passcodes: list, sizes: list, folder: str, out: "queue.Queue") -> None:
+    """Hintergrund-Thread des PictureLoader (nur PIL, kein Verweis auf Fenster): erst die gespeicherten Bilder, dann
+    die fehlenden aus dem Internet."""
+    def deliver(codes) -> list:
+        absent = []
+        for code in codes:
+            images = [load_resized(code, size, folder) for size in sizes]
+            if images[0] is None:
+                absent.append(code)
+            else:
+                out.put((code, images))
+        return absent
+
+    try:
+        missing = deliver(passcodes)
+        if missing and download(missing, folder=folder):
+            deliver(missing)
+    finally:
+        out.put(None)
+
+
+class PictureLoader:
+    """Lädt und verkleinert Bilder im Hintergrund für einen oder mehrere PhotoCaches (die lesen dann nie selbst von
+    der Platte). on_ready() läuft im Tk-Thread, sobald neue Bilder da sind."""
+
+    POLL_MS = 60
+
+    def __init__(self, widget, caches: list, on_ready):
+        self.widget, self.caches, self.on_ready = widget, caches, on_ready
+        self._out: "queue.Queue" = queue.Queue()
+        self._asked: set = set()
+        self._running = 0
+        self._job = None
+        for cache in caches:
+            cache.lazy = True
+
+    def want(self, passcodes: Iterable[Optional[str]]) -> None:
+        """Diese Bilder besorgen (schon verlangte werden übersprungen)."""
+        todo = [p for p in dict.fromkeys(passcodes) if p and p not in self._asked]
+        if not todo:
+            return
+        self._asked.update(todo)
+        self._running += 1
+        threading.Thread(target=_fetch, daemon=True, args=(
+            todo, [cache.size for cache in self.caches], self.caches[0].folder, self._out)).start()
+        if self._job is None:
+            self._job = self.widget.after(self.POLL_MS, self._poll)
+
+    def _poll(self) -> None:
+        self._job = None
+        fresh = False
+        while not self._out.empty():
+            item = self._out.get()
+            if item is None:
+                self._running -= 1
+                continue
+            for cache, image in zip(self.caches, item[1]):
+                cache.accept(item[0], image)
+            fresh = True
+        if self._running:
+            self._job = self.widget.after(self.POLL_MS, self._poll)
+        if fresh:
+            self.on_ready()
+
+    def close(self) -> None:
+        if self._job is not None:
+            self.widget.after_cancel(self._job)
+            self._job = None

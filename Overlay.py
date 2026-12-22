@@ -451,7 +451,8 @@ class MasterDuelImporter:
 
         # Importieren, Exportieren und Deck gleich breit, nie schmaler als der breiteste Text
         measure = tkfont.Font(font=font_main).measure
-        same_w = max(int(120 * scale), *(measure(text) + 2 * btn_size["padx"] for text in ("Importieren", "Exportieren")))
+        same_w = max(int(120 * scale), *(measure(text) + 2 * btn_size["padx"]
+                                              for text in ("Importieren", "Exportieren")))
         # Lesemethode (Speicher oder Texterkennung) steht in den Optionen des Deck-Fensters
         self.start_btn = RoundedButton(btn_frame, text="Importieren", command=self.start_import_thread,
                                        role="primary", min_width=same_w, **btn_size)
@@ -468,7 +469,8 @@ class MasterDuelImporter:
         self.speed_var = tk.StringVar(value=SPEED_PROFILES[self._current_speed_index()][0])
         longest = max(measure(f"Tempo: {label} ▾") for _, label, _, _ in SPEED_PROFILES)
         self.speed_btn = RoundedButton(btn_frame, role="neutral", min_width=longest + 2 * btn_size["padx"], **btn_size)
-        self.speed_menu = DarkMenu(self.root, font=font(SIZE_TEXT, scale), row_pady=int(8 * scale))  # große Zeilen gegen Fehlklicks
+        # große Zeilen gegen Fehlklicks
+        self.speed_menu = DarkMenu(self.root, font=font(SIZE_TEXT, scale), row_pady=int(8 * scale))
         for key, _, _, menu_text in SPEED_PROFILES:
             self.speed_menu.add_radiobutton(label=menu_text, value=key, variable=self.speed_var,
                                             command=self._on_speed_selected)

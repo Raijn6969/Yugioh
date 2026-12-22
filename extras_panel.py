@@ -44,7 +44,8 @@ from hover_card import ANALYSIS_TIME, HoverCard, HoverContent, HoverRow
 from options_view import OptionsView
 from rounded_button import RoundedButton, close_button, icon_button
 from ui_parts import EDGE_PAD, Meter, Rail, Segment, Skeleton, Strip, add_tip
-from window_style import (BAD, BG, GOOD, HAND, INFO, MUTED, RAIL, SIZE_HEAD, SIZE_NUM, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE,
+from window_style import (BAD, BG, GOOD, HAND, INFO, MUTED, RAIL, SIZE_HEAD, SIZE_NUM, SIZE_SMALL, SIZE_TEXT,
+                          SIZE_TITLE,
                           TEXT, WARN, allow_typing, apply_frame, font, no_activate, set_alpha)
 
 SHOW_SECOND_KEY = "DECK_SHOW_SECOND_TURN"  # Einstellung: Spalte "2. Zug" anzeigen
@@ -214,7 +215,8 @@ class ExtrasPanel:
         self.header_slot.pack(side=tk.RIGHT, padx=(0, int(6 * s)))
         self.back_btn = icon_button(header, "\uE72B", self._back_to_history, s)
         add_tip(self.back_btn, "Zurück zum Verlauf", s)
-        self.title_label = tk.Label(header, text="Deck", fg=TEXT, bg=BG, font=font(SIZE_HEAD, s, bold=True), padx=0, bd=0)
+        self.title_label = tk.Label(header, text="Deck", fg=TEXT, bg=BG, font=font(SIZE_HEAD, s, bold=True), padx=0,
+                                    bd=0)
         self.title_label.pack(side=tk.LEFT)
         self.deck_note = tk.StringVar(master=self.win)
         self.note_label = tk.Label(header, textvariable=self.deck_note, fg=MUTED, bg=BG, font=self.font_small)
@@ -320,9 +322,11 @@ class ExtrasPanel:
         side = tk.Frame(inner, bg=RAIL)
         side.pack(side=tk.RIGHT, fill=tk.Y)
         tk.Label(side, text="Beides", fg=TEXT, bg=RAIL, font=self.font_bold, padx=0, pady=0).pack(anchor="w")
-        self.both_label = tk.Label(side, text="–", fg=TEXT, bg=RAIL, font=font(SIZE_NUM - 3, s, bold=True), padx=0, pady=0)
+        self.both_label = tk.Label(side, text="–", fg=TEXT, bg=RAIL, font=font(SIZE_NUM - 3, s, bold=True), padx=0,
+                                   pady=0)
         self.both_label.pack(anchor="w")
-        tk.Label(side, text="je mindestens eins", fg=MUTED, bg=RAIL, font=self.font_small, padx=0, pady=0).pack(anchor="w")
+        tk.Label(side, text="je mindestens eins", fg=MUTED, bg=RAIL, font=self.font_small, padx=0, pady=0).pack(
+            anchor="w")
         RoundedButton(side, text="Rechner", command=self.toggle_calculator, font=self.font_strong, padx=int(10 * s),
                       pady=int(3 * s)).pack(anchor="w", side=tk.BOTTOM)
         self._update_overview()
@@ -359,7 +363,8 @@ class ExtrasPanel:
         try:
             with Image.open(self.wall.picture_path(entry.key)) as image:
                 self._card_photo = ImageTk.PhotoImage(image.convert("RGB").resize(size, Image.LANCZOS), master=self.win)
-            tk.Label(inner, image=self._card_photo, bg=RAIL, bd=0, padx=0, pady=0).pack(side=tk.LEFT, padx=(0, int(13 * s)))
+            tk.Label(inner, image=self._card_photo, bg=RAIL, bd=0, padx=0, pady=0).pack(
+                side=tk.LEFT, padx=(0, int(13 * s)))
         except (OSError, ValueError):
             pass  # Bild (noch) nicht geladen: nur Text
         stats = self.analysis.stats(entry)

@@ -1,9 +1,9 @@
 """
-Rückblick (Knopf "Rückblick" im Winrate-Fenster): die Bilanz eines Monats (season_review) im Stil des Winrate-Fensters.
+Rückblick (Knopf "Rückblick" in der Winrate-Ansicht): die Bilanz eines Monats (season_review) mit denselben Bausteinen.
 
-Der Monat ist mit ◀/▶ wählbar (Standard: der aktuelle, in den ersten Tagen eines Monats der Vormonat); Ranked bzw. alle
-Modi wie im Winrate-Fenster. „Als HTML“ speichert den Rückblick als eine Datei im Downloads-Ordner (review_export),
-die man verschicken kann. Das Fenster liegt über dem Winrate-Fenster.
+Der Monat ist mit den Pfeilen wählbar (Standard: der aktuelle, in den ersten Tagen eines Monats der Vormonat); Ranked
+bzw. alle Modi wie in der Winrate-Ansicht. „Als HTML“ speichert den Rückblick als eine Datei im Downloads-Ordner
+(review_export), die man verschicken kann. Der Rückblick liegt über der Winrate-Ansicht.
 """
 
 import datetime
@@ -16,19 +16,15 @@ from typing import Callable, List, Optional, Tuple
 import review_export
 import season_review as sr
 from bug_report import reveal
-from dark_scrollbar import DarkScrollbar, bind_wheel
 from match_history import RANKED
-from winrate_panel import matches_text
-from rounded_button import RoundedButton
-from window_style import (SIZE_NUM, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, font, BG, PANEL, TEXT, MUTED, GOLD, GOOD, WARN,
-                          BAD, ROW_ALT, NEUTRAL)
+from rounded_button import RoundedButton, icon_button
+from ui_parts import EDGE_PAD, ScrollFrame, add_tip
+from window_style import BAD, BG, GOOD, MUTED, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, font
+from winrate_parts import Hero, Line, RateBars, Table, few_text, matches_text
 
-MODE_KEY = "WINRATE_MODE"  # wie im Winrate-Fenster: "ranked" oder "all"
+MODE_KEY = "WINRATE_MODE"  # wie in der Winrate-Ansicht: "ranked" oder "all"
 POLL_MS = 100
-
-
-def rate_color(wins: int, matches: int) -> str:
-    return TEXT if not matches else GOOD if wins / matches >= 0.5 else WARN
+BEFORE, AFTER = "\uE76B", "\uE76C"
 
 
 class ReviewPanel:
@@ -46,12 +42,9 @@ class ReviewPanel:
         self._export_result = None
         self._exporting = False
         self.s = s = max(1.0, master.winfo_screenheight() / 1080.0)
-        self.font = font(SIZE_TEXT, s)
         self.font_bold = font(SIZE_TEXT, s, bold=True)
         self.font_small = font(SIZE_SMALL, s)
-        self.font_small_bold = font(SIZE_SMALL, s, bold=True)
         self.font_head = font(SIZE_TITLE, s, bold=True)
-        self.font_big = font(SIZE_NUM, s, bold=True)
 
         self.win = tk.Frame(master, bg=BG)  # deckt die Winrate-Ansicht (winrate_panel platziert es)
         self._build()
@@ -68,37 +61,29 @@ class ReviewPanel:
     # ── Aufbau ──
     def _build(self) -> None:
         s = self.s
-        small = dict(font=self.font_small, padx=int(9 * s), pady=int(3 * s), radius=int(6 * s))
-        body = tk.Frame(self.win, bg=BG, padx=int(12 * s), pady=int(8 * s))
-        body.pack(fill=tk.BOTH, expand=True)
-        nav = tk.Frame(body, bg=BG)
-        nav.pack(fill=tk.X, pady=(0, int(6 * s)))
-        self.prev_btn = RoundedButton(nav, text="◀", command=lambda: self.step(-1), **small)
+        edge = (0, int(EDGE_PAD * s))
+        nav = tk.Frame(self.win, bg=BG)
+        nav.pack(fill=tk.X, padx=edge)
+        button = dict(font=self.font_bold, padx=int(12 * s), pady=int(4 * s))
+        self.prev_btn = icon_button(nav, BEFORE, lambda: self.step(-1), s)
         self.prev_btn.pack(side=tk.LEFT)
-        self.month_label = tk.Label(nav, text="", fg=TEXT, bg=BG, font=self.font_head, width=16)
-        self.month_label.pack(side=tk.LEFT, padx=int(6 * s))
-        self.next_btn = RoundedButton(nav, text="▶", command=lambda: self.step(1), **small)
+        self.month_label = tk.Label(nav, text="", fg=TEXT, bg=BG, font=self.font_head, width=15)
+        self.month_label.pack(side=tk.LEFT, padx=int(4 * s))
+        self.next_btn = icon_button(nav, AFTER, lambda: self.step(1), s)
         self.next_btn.pack(side=tk.LEFT)
-        RoundedButton(nav, text="Zurück", command=self.close, role="neutral", **small).pack(side=tk.RIGHT)
-        self.export_btn = RoundedButton(nav, text="Als HTML", command=self.export_html, **small)
-        self.export_btn.pack(side=tk.RIGHT, padx=(0, int(6 * s)))
+        add_tip(self.prev_btn, "Einen Monat zurück", s)
+        add_tip(self.next_btn, "Einen Monat vor", s)
+        RoundedButton(nav, text="Zurück", command=self.close, role="neutral", **button).pack(side=tk.RIGHT)
+        self.export_btn = RoundedButton(nav, text="Als HTML", command=self.export_html, role="neutral", **button)
+        self.export_btn.pack(side=tk.RIGHT, padx=(0, int(8 * s)))
+        add_tip(self.export_btn, "Als Datei zum Verschicken in „Downloads“ speichern", s)
         self.mode_label_widget = tk.Label(nav, text="", fg=MUTED, bg=BG, font=self.font_small)
-        self.mode_label_widget.pack(side=tk.RIGHT, padx=(0, int(6 * s)))
-        self.status_label = tk.Label(body, text="", fg=MUTED, bg=BG, font=self.font_small, anchor="w",
-                                     justify=tk.LEFT, wraplength=int(490 * s))  # nur beim Export gepackt
-
-        self.list_frame = list_frame = tk.Frame(body, bg=BG)
-        list_frame.pack(fill=tk.BOTH, expand=True, pady=(int(4 * s), 0))
-        self.canvas = tk.Canvas(list_frame, bg=BG, highlightthickness=0, bd=0)
-        bar = DarkScrollbar(list_frame, command=self.canvas.yview, bg=BG, scale=self.s)
-        self.canvas.config(yscrollcommand=bar.set)
-        bar.pack(side=tk.RIGHT, fill=tk.Y)
-        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.inner = tk.Frame(self.canvas, bg=BG)
-        self._inner_id = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
-        self.inner.bind("<Configure>", lambda e: self.canvas.config(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._inner_id, width=e.width))
-        bind_wheel(self.canvas)
+        self.mode_label_widget.pack(side=tk.LEFT, padx=(int(10 * s), 0))
+        self.status_label = tk.Label(self.win, text="", fg=MUTED, bg=BG, font=self.font_small, anchor="w", padx=0,
+                                     justify=tk.LEFT, wraplength=int(450 * s))  # nur beim Export gepackt
+        self.area = ScrollFrame(self.win, s)
+        self.area.pack(fill=tk.BOTH, expand=True, pady=(int(8 * s), 0))
+        self.canvas, self.inner = self.area.canvas, self.area.inner
 
     # ── Inhalt ──
     def _today(self) -> float:
@@ -133,8 +118,9 @@ class ReviewPanel:
         earliest = self._earliest_month()
         self.month_label.config(text=sr.month_name(self.year, self.month))
         self.mode_label_widget.config(text=self.mode_label)
-        self.prev_btn.config(bg=NEUTRAL if earliest is not None and (self.year, self.month) > earliest else PANEL)
-        self.next_btn.config(bg=NEUTRAL if (self.year, self.month) < self._current_month() else PANEL)
+        shown = (self.year, self.month)
+        self.prev_btn.config(state="normal" if earliest is not None and shown > earliest else "disabled")
+        self.next_btn.config(state="normal" if shown < self._current_month() else "disabled")
         for child in self.inner.winfo_children():
             child.destroy()
         try:
@@ -149,74 +135,55 @@ class ReviewPanel:
             self._note(f"In diesem Monat gibt es keine erfassten Matches ({self.mode_label}).")
             self.canvas.yview_moveto(0)
             return
-        self._tiles([("GESAMT", total.wins, total.matches), ("ALS ERSTER", total.first_wins, total.first),
-                     ("ALS ZWEITER", total.second_wins, total.second)])
-        self._section("MÜNZWURF")
-        if total.coin_known:
-            self._tiles([("GEWONNEN", total.coin_won, total.coin_known),
-                         ("SIEGE WENN GEWONNEN", total.coin_won_wins, total.coin_won),
-                         ("SIEGE WENN VERLOREN", total.coin_lost_wins, total.coin_lost)], colored=(False, True, True))
+        self.hero = Hero(self.inner, self.s)
+        self.hero.pack(fill=tk.X)
+        self.hero.show(total.wins, total.matches, f"{total.wins} Siege, {total.losses} Niederlagen",
+                       matches_text(total.matches) + (f", Münzwurf {total.coin_won} von {total.coin_known} gewonnen"
+                                                      if total.coin_known else ", Münzwurf nicht erfasst"))
+        self.bars = RateBars(self.inner, self.s)
+        self.bars.pack(fill=tk.X, pady=(int(10 * self.s), 0))
+        self.bars.show(total)
+        self._section("Decks", f"die {len(review.decks)} meistgespielten von {review.deck_count}"
+                      if review.deck_count > len(review.decks) else "")
+        self._table([self._stats_line(deck.deck_name or "Unbekanntes Deck", deck.stats) for deck in review.decks])
+        self._section("Gegner-Decks", f"mit mindestens {sr.MIN_MATCHUP} Matches")
+        found = [self._stats_line(f"{label}: {opponent.opp_name}", opponent.stats)
+                 for label, opponent in (("Am besten gegen", review.best), ("Am schwersten gegen", review.worst))
+                 if opponent is not None]
+        if found:
+            self._table(found)
         else:
-            self._note("Der Münzwurf wurde in diesem Monat nicht erfasst (wird seit V9.2 mitgeschrieben).")
-        more = f" · die {len(review.decks)} meistgespielten" if review.deck_count > len(review.decks) else ""
-        self._section(f"DECKS ({review.deck_count}{more})")
-        for i, deck in enumerate(review.decks):
-            stats = deck.stats
-            self._row(deck.deck_name or "Unbekanntes Deck",
-                      f"{sr.rate_text(stats.wins, stats.matches)} · {sr.record_text(stats)} · "
-                      f"{matches_text(stats.matches)}",
-                      ROW_ALT if i % 2 else BG, color=rate_color(stats.wins, stats.matches))
-        self._section(f"GEGNER-DECKS (mindestens {sr.MIN_MATCHUP} Matches)")
-        if review.best is None:
-            self._note("Noch zu wenige Matches: ein Gegner-Deck braucht mindestens 3.")
-        for i, (label, opponent) in enumerate((("Bestes Matchup", review.best), ("Schlechtestes", review.worst))):
-            if opponent is not None:
-                stats = opponent.stats
-                self._row(f"{label}: {opponent.opp_name}",
-                          f"{sr.rate_text(stats.wins, stats.matches)} · {sr.record_text(stats)} "
-                          f"· {matches_text(stats.matches)}",
-                          ROW_ALT if i % 2 else BG, color=GOOD if i == 0 else BAD)
-        self._section("SERIEN UND AKTIVSTER TAG")
-        facts: List[Tuple[str, str]] = [("Längste Siegserie", f"{review.win_streak} in Folge"),
-                                        ("Längste Niederlagenserie", f"{review.loss_streak} in Folge"),
-                                        ("Matches im Monat", str(total.matches))]
+            self._note(f"Noch zu wenige Matches: ein Gegner-Deck braucht mindestens {sr.MIN_MATCHUP}.")
+        self._section("Serien und aktivster Tag")
+        facts = [("Längste Siegserie", f"{review.win_streak} in Folge"),
+                 ("Längste Niederlagenserie", f"{review.loss_streak} in Folge")]
         if review.busiest:
             day = review.busiest
-            facts.append(("Aktivster Tag", f"{sr.day_text(day)} · {sr.record_text(day)} · {matches_text(day.duels)}"))
-        for i, (name, value) in enumerate(facts):
-            self._row(name, value, ROW_ALT if i % 2 else BG)
+            facts.append(("Aktivster Tag", f"{sr.day_text(day)}, {sr.record_text(day)}, {matches_text(day.duels)}"))
+        self._table([Line(name, (value,)) for name, value in facts], ("",))
         self.canvas.yview_moveto(0)
 
-    def _section(self, title: str) -> None:
-        tk.Label(self.inner, text=title, fg=GOLD, bg=BG, font=self.font_small_bold, anchor="w").pack(
-            fill=tk.X, pady=(int(8 * self.s), int(2 * self.s)))
+    @staticmethod
+    def _stats_line(name: str, stats) -> Line:
+        return Line(name, (sr.rate_text(stats.wins, stats.matches), sr.record_text(stats), str(stats.matches)),
+                    few_text(stats.matches))
+
+    def _table(self, lines: List[Line], columns: Tuple[str, ...] = ("Gesamt", "Bilanz", "Matches")) -> None:
+        table = Table(self.inner, columns, self.s)
+        table.pack(fill=tk.X)
+        table.show(lines)
+
+    def _section(self, title: str, hint: str = "") -> None:
+        s = self.s
+        line = tk.Frame(self.inner, bg=BG)
+        line.pack(fill=tk.X, pady=(int(14 * s), int(2 * s)))
+        tk.Label(line, text=title, fg=TEXT, bg=BG, font=self.font_head, padx=0, bd=0).pack(side=tk.LEFT)
+        tk.Label(line, text=hint, fg=MUTED, bg=BG, font=self.font_small, padx=0, bd=0).pack(
+            side=tk.LEFT, anchor="s", padx=(int(8 * s), 0))
 
     def _note(self, text: str, color: str = MUTED) -> None:
-        tk.Label(self.inner, text=text, fg=color, bg=BG, font=self.font_small, anchor="w", justify=tk.LEFT,
-                 wraplength=int(480 * self.s)).pack(fill=tk.X, pady=(int(4 * self.s), 0))
-
-    def _row(self, left: str, right: str, bg: str, color: str = TEXT) -> None:
-        s = self.s
-        row = tk.Frame(self.inner, bg=bg, padx=int(8 * s), pady=int(3 * s))
-        row.pack(fill=tk.X)
-        tk.Label(row, text=right, fg=color if color != TEXT else MUTED, bg=bg, font=self.font_small).pack(side=tk.RIGHT)
-        tk.Label(row, text=left, fg=TEXT, bg=bg, font=self.font_small_bold, anchor="w").pack(
-            side=tk.LEFT, fill=tk.X, expand=True)
-
-    def _tiles(self, tiles, colored=(True, True, True)) -> None:
-        """Eine Reihe gleich breiter Kacheln: (Beschriftung, Siege, Matches) → Winrate groß, Bilanz klein."""
-        s = self.s
-        row = tk.Frame(self.inner, bg=BG)
-        row.pack(fill=tk.X, pady=(int(2 * s), int(4 * s)))
-        for column, (caption, wins, matches) in enumerate(tiles):
-            row.columnconfigure(column, weight=1, uniform="tile")
-            tile = tk.Frame(row, bg=PANEL, padx=int(8 * s), pady=int(4 * s))
-            tile.grid(row=0, column=column, sticky="ew", padx=(0, int(6 * s)))
-            color = rate_color(wins, matches) if colored[column] else TEXT
-            tk.Label(tile, text=sr.rate_text(wins, matches), fg=color, bg=PANEL, font=self.font_big).pack()
-            tk.Label(tile, text=f"{wins}–{matches - wins} · {matches_text(matches)}" if matches else "keine Matches",
-                     fg=MUTED, bg=PANEL, font=self.font_small).pack()
-            tk.Label(tile, text=caption, fg=MUTED, bg=PANEL, font=self.font_small).pack()
+        tk.Label(self.inner, text=text, fg=color, bg=BG, font=self.font_small, anchor="w", justify=tk.LEFT, padx=0,
+                 wraplength=int(450 * self.s)).pack(fill=tk.X, pady=(int(4 * self.s), 0))
 
     # ── Als HTML ──
     def export_html(self) -> None:
@@ -240,7 +207,7 @@ class ReviewPanel:
 
     def _status(self, text: str, color: str) -> None:
         self.status_label.config(text=text, fg=color)
-        self.status_label.pack(fill=tk.X, pady=(int(4 * self.s), 0), before=self.list_frame)
+        self.status_label.pack(fill=tk.X, pady=(int(4 * self.s), 0), before=self.area)
 
     def _wait_export(self) -> None:
         if self.closed:

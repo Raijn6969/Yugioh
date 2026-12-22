@@ -197,16 +197,17 @@ class StaplePanelTest(unittest.TestCase):
 
     def test_shows_best_match_and_switches_deck_type(self):
         panel = self.open(["Ryzeal", "Mitsurugi"], FakeSession())
-        self.assertIn("Mitsurugi: 9 Top-Liste(n)", panel.status_label.cget("text"))
-        self.assertEqual({k: v.cget("text") for k, v in panel.tiles.items()},
-                         {"matching": "2", "different": "1", "missing": "1", "only_mine": "2"})
-        texts = panel.grid.texts()
-        self.assertIn("2× → 3×", texts)        # Mitsurugi Ritual
+        self.assertTrue(panel.type_segment.labels[0].startswith("Mitsurugi, 9 Listen"), panel.type_segment.labels)
+        self.assertEqual({k: v.cget("text") for k, v in panel.counts.items()},
+                         {"matching": "2", "different": "1", "only_mine": "2"})
+        texts = [text.replace("\n", " ") for text in panel.grid.texts()]
+        self.assertIn("2 statt 3", texts)        # Mitsurugi Ritual
         self.assertIn("89 %", texts)           # Herald fehlt
         self.assertIn("nur du", texts)         # Selbstgebaut
         self.assertIn("Herald of the Arc Light", texts)  # ohne Bild: Name als Platzhalter
-        panel.show(1)
-        self.assertIn("Ryzeal: 5 Top-Liste(n)", panel.status_label.cget("text"))
+        panel.type_segment.invoke(1)
+        self.assertEqual(panel.shown, 1)
+        self.assertIn("5", panel.source_label.cget("text"))
         panel.close()
 
     def test_tooltip_goes_away_when_hidden(self):

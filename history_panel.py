@@ -1,30 +1,36 @@
 """
-Verlauf (Button "Verlauf" im Deck-Fenster): alle importierten Decks, das letzte oben, mit Suche.
+Verlauf (Symbolleiste im Deck-Fenster): alle importierten Decks, das letzte oben, mit Suche.
 
 Gespeichert wird in der lokalen Datenbank (card_stats, Tabelle deck_history) – bleibt also auch nach
 einem Neustart. Gesucht wird in Deck-Name, Archetypen und Kartennamen (englisch und in der Spielsprache);
-mehrere Wörter müssen alle passen. Klick auf eine Zeile wählt das Deck; die Knöpfe oben wirken auf das gewählte
-Deck: laden (im Deck-Fenster anzeigen, Analyse aus dem Deck-Code), erneut importieren, Deck-Code kopieren oder aus
-dem Verlauf löschen.
+mehrere Wörter müssen alle passen. Jede Zeile zeigt drei Karten des Decks und seine Winrate. Klick wählt das Deck; die
+Leiste unten wirkt darauf: ansehen (im Deck-Fenster, Analyse aus dem Deck-Code), erneut importieren, Deck-Code
+kopieren oder aus dem Verlauf löschen.
 """
 
 import time
 import tkinter as tk
-from typing import Callable, List, Optional
+from collections import Counter
+from typing import Callable, Dict, List, Optional
 
+import card_images
 import md_layout
 from card_db import CardMatch
+from card_list import FAN_STEP, CardRow, ROW_CARD, Row
 from card_stats import CardStatsDB, HistoryEntry
 from dark_dialog import ask_choice
-from dark_scrollbar import DarkScrollbar, bind_wheel
 from deck_export import DeckScan, ExportedCard
-from rounded_button import RoundedButton
+from rounded_button import RoundedButton, icon_button
 from starter_rules import EXTRA_FRAMES
+from ui_parts import EDGE_PAD, Field, ScrollFrame, Strip, add_tip
 from utils import parse_deck_code
-from window_style import (SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, font, BG, PANEL, TEXT, MUTED, GOLD, INFO, WARN, ROW_ALT,
-                          HIGHLIGHT, LINE, NEUTRAL, allow_typing)
+from window_style import BG, MUTED, RAIL, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, WARN, font
 
-PLACEHOLDER = "Suchen: Deck, Archetyp oder Karte …"
+HINT = "Deck, Archetyp oder Karte suchen"
+SEARCH, DELETE = "\uE721", "\uE74D"
+BIG_CARD = (66, 96)     # Leiste unten
+COPIED_MS = 1600        # so lange steht "Kopiert ✓" auf dem Knopf
+FEW_MATCHES = 5         # darunter sagt eine Winrate wenig: gedämpft anzeigen
 SHOWN = 50  # mehr Zeilen kosten spürbar Zeit; die Suche geht über alle
 SEARCH_DELAY_MS = 150  # Erst suchen, wenn kurz nicht getippt wurde
 
@@ -48,6 +54,20 @@ def deck_from_history(code: str, db: CardStatsDB) -> DeckScan:
     return DeckScan(None, layout, zones["Main"] + zones["Extra"], {})
 
 
+def cover_cards(code: str, archetypes: str, infos: Dict[str, object]) -> List[str]:
+    """Bis zu drei Karten, an denen man das Deck erkennt: die häufigsten seiner Archetypen, sonst die ersten Karten."""
+    copies = Counter(parse_deck_code(code) or [])
+    wanted = [a.strip().lower() for a in archetypes.split(",") if a.strip()]
+
+    def rank(cid: str) -> tuple:
+        info = infos.get(cid)
+        name = f"{getattr(info, 'archetype', None) or ''} {getattr(info, 'name', '')}".lower()
+        place = next((i for i, a in enumerate(wanted) if a in name), len(wanted))
+        extra = (getattr(info, "frame", None) or "").lower().startswith(EXTRA_FRAMES)
+        return place, extra, -copies[cid]
+    return sorted(copies, key=rank)[:3]
+
+
 def when(timestamp: float, short: bool = False) -> str:
     """'heute 14:32', 'gestern 09:10' oder '28.09.2026 18:05' (short: '28.09. 18:05')"""
     day = time.strftime("%Y-%m-%d", time.localtime(timestamp))
@@ -64,7 +84,8 @@ def when(timestamp: float, short: bool = False) -> str:
 class HistoryPanel:
     def __init__(self, master: tk.Misc, db: CardStatsDB, on_import: Callable[[str], None],
                  on_copy: Callable[[str], None], on_close: Callable[[], None],
-                 on_open: Callable[[HistoryEntry], None] = lambda entry: None, state: Optional[dict] = None):
+                 on_open: Callable[[HistoryEntry], None] = lambda entry: None, state: Optional[dict] = None,
+                 image_folder: str = card_images.FOLDER):
         self.master = master
         self.db = db
         self.on_open = on_open
@@ -76,14 +97,18 @@ class HistoryPanel:
         self._search_job = None
         self.selected: Optional[int] = None  # id des gewählten Decks
         self.state: dict = {}                # Auswahl, Suche, Scrollstand beim Schließen (für "← Übersicht")
-        self._rows_by_id = {}                # id → (Zeile, Grundfarbe, Widgets)
+        self._rows_by_id: Dict[int, CardRow] = {}
+        self._covers: Dict[int, List[str]] = {}  # id → Passcodes der gezeigten Karten
+        self._copied_job = None
         self.s = s = max(1.0, master.winfo_screenheight() / 1080.0)
-        self.font = font(SIZE_TEXT, s)
         self.font_bold = font(SIZE_TEXT, s, bold=True)
         self.font_small = font(SIZE_SMALL, s)
-        self.font_head = font(SIZE_TITLE, s, bold=True)
+        self.photos, self.big_photos = (
+            card_images.PhotoCache(master, (int(w * s), int(h * s)), image_folder) for w, h in (ROW_CARD, BIG_CARD))
 
         self.win = tk.Frame(master, bg=BG)  # Ansicht im Deck-Fenster (extras_panel packt sie)
+        self.note = tk.StringVar(master=self.win)
+        self.loader = card_images.PictureLoader(self.win, [self.photos, self.big_photos], self._pictures_ready)
         self._build()
         if state:
             self.query.set(state.get("query", ""))
@@ -93,56 +118,26 @@ class HistoryPanel:
     # ── Aufbau ──
     def _build(self) -> None:
         s = self.s
-        body = tk.Frame(self.win, bg=BG, padx=int(12 * s), pady=int(8 * s))
-        body.pack(fill=tk.BOTH, expand=True)
+        edge = (0, int(EDGE_PAD * s))
         self.query = tk.StringVar(master=self.win)
-        self.search = tk.Entry(body, textvariable=self.query, font=self.font, bg=PANEL, fg=TEXT,
-                               insertbackground=TEXT, relief=tk.FLAT, highlightthickness=1,
-                               highlightbackground=NEUTRAL, highlightcolor=INFO)
-        self.search.pack(fill=tk.X, ipady=int(4 * s))
-        self.placeholder = tk.Label(self.search, text=PLACEHOLDER, fg=MUTED, bg=PANEL, font=self.font)
-        self.placeholder.place(x=int(4 * s), rely=0.5, anchor="w")
-        allow_typing(self.search)
-        # Klick auf den Platzhaltertext = Klick ins Suchfeld
-        self.placeholder.bind("<Button-1>", lambda e: self.search.event_generate("<Button-1>"))
+        self.field = Field(self.win, self.query, HINT, s, SEARCH)
+        self.field.pack(fill=tk.X, padx=edge, pady=(0, int(6 * s)))
+        self.search = self.field.entry
         self.query.trace_add("write", lambda *_: self._on_query_changed())
+        # Leiste unten: das gewählte Deck
+        self.strip = Strip(self.win, s)
+        self.action_buttons: Dict[str, RoundedButton] = {}
+        self.area = ScrollFrame(self.win, s)
+        self.area.pack(fill=tk.BOTH, expand=True)
+        self.canvas, self.inner = self.area.canvas, self.area.inner
 
-        # Knöpfe wirken auf das gewählte Deck (Klick auf eine Zeile)
-        bar = tk.Frame(body, bg=BG)
-        bar.pack(fill=tk.X, pady=(int(6 * s), 0))
-        small = dict(font=self.font_small, padx=int(9 * s), pady=int(3 * s), radius=int(6 * s))
-        self.action_buttons = {}
-        # Laden links; Importieren, Kopieren, Löschen rechtsbündig (von rechts nach links gepackt)
-        for label, role, action, side in (("Laden", "primary", self._open, tk.LEFT),
-                                          ("Löschen", "danger", self._delete, tk.RIGHT),
-                                          ("Kopieren", "neutral", self._copy, tk.RIGHT),
-                                          ("Importieren", "primary", self._import, tk.RIGHT)):
-            button = RoundedButton(bar, text=label, command=lambda a=action: self._act(a), role=role, **small)
-            button.pack(side=side, padx=(0, int(6 * s)) if side == tk.LEFT else (int(6 * s), 0))
-            self.action_buttons[label] = button
-
-        self.count_label = tk.Label(body, text="", fg=MUTED, bg=BG, font=self.font_small, anchor="w")
-        self.count_label.pack(fill=tk.X, pady=(int(4 * s), int(2 * s)))
-
-        list_frame = tk.Frame(body, bg=BG)
-        list_frame.pack(fill=tk.BOTH, expand=True)
-        self.canvas = tk.Canvas(list_frame, bg=BG, highlightthickness=0, bd=0)
-        bar = DarkScrollbar(list_frame, command=self.canvas.yview, bg=BG, scale=self.s)
-        self.canvas.config(yscrollcommand=bar.set)
-        bar.pack(side=tk.RIGHT, fill=tk.Y)
-        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.inner = tk.Frame(self.canvas, bg=BG)
-        self._inner_id = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
-        self.inner.bind("<Configure>", lambda e: self.canvas.config(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._inner_id, width=e.width))
-        bind_wheel(self.canvas)
+    def _pictures_ready(self) -> None:
+        for row in self._rows_by_id.values():
+            row.draw()
+        self._draw_cover()
 
     # ── Liste ──
     def _on_query_changed(self) -> None:
-        if self.query.get():
-            self.placeholder.place_forget()
-        else:
-            self.placeholder.place(x=int(4 * self.s), rely=0.5, anchor="w")
         self._cancel_search()
         self._search_job = self.win.after(SEARCH_DELAY_MS, self.refresh)
 
@@ -153,12 +148,21 @@ class HistoryPanel:
         self._search_job = None
 
     def _show_count(self) -> None:
-        query = self.query.get().strip()
-        if query:
-            self.count_label.config(text=f"{len(self.entries)} Treffer für „{query}“", fg=MUTED)
-        else:
-            count = len(self.entries)
-            self.count_label.config(text=f"{count} Deck{'' if count == 1 else 's'} – das letzte oben", fg=MUTED)
+        query, count = self.query.get().strip(), len(self.entries)
+        self.note.set(f"{count} Treffer für „{query}“" if query else
+                      f"{count} Deck{'' if count == 1 else 's'}, das letzte oben")
+
+    def _load_details(self, entries: List[HistoryEntry]) -> Dict[str, object]:
+        """Erkennungskarten der Decks (gemerkt) und die Winrate je Deckname."""
+        new = [e for e in entries if e.id not in self._covers]
+        try:
+            infos = self.db.infos({cid for e in new for cid in (parse_deck_code(e.code) or [])}) if new else {}
+            stats = {d.deck_name: d.stats for d in self.db.deck_win_stats()}
+        except Exception:  # Datenbank gerade gesperrt: Liste ohne Bilder und Winrate
+            infos, stats = {}, {}
+        for entry in new:
+            self._covers[entry.id] = cover_cards(entry.code, entry.archetypes, infos)
+        return stats
 
     def refresh(self, scroll: float = 0.0) -> None:
         self._cancel_search()
@@ -169,86 +173,112 @@ class HistoryPanel:
             self.entries = self.db.history(query)
         except Exception as e:  # Datenbank gesperrt/defekt → Fenster bleibt benutzbar
             self.entries = []
-            self.count_label.config(text=f"Verlauf nicht lesbar: {e}", fg=WARN)
+            error = f"Verlauf nicht lesbar: {e}"
+            self.note.set("")
         else:
+            error = ""
             self._show_count()
         for child in self.inner.winfo_children():
             child.destroy()
         if not self.entries:
-            text = "Nichts gefunden" if query else "Noch keine Decks importiert"
-            tk.Label(self.inner, text=text, fg=MUTED, bg=BG, font=self.font).pack(pady=int(20 * self.s))
-        self.rows = []
-        self._rows_by_id = {}
-        for i, entry in enumerate(self.entries[:SHOWN]):
-            self.rows.append(self._add_row(entry, ROW_ALT if i % 2 else BG, latest=(i == 0 and not query)))
-        if self.selected not in self._rows_by_id:  # gewähltes Deck nicht mehr sichtbar (Suche): Auswahl aufheben
-            self.selected = None
+            text = error or ("Nichts gefunden" if query else
+                             "Noch keine Decks importiert.\nJeder Import landet hier und lässt sich wiederholen.")
+            tk.Label(self.inner, text=text, fg=WARN if error else MUTED, bg=BG, font=self.font_small,
+                     wraplength=int(400 * self.s)).pack(fill=tk.X, pady=int(24 * self.s))
+        shown = self.entries[:SHOWN]
+        stats = self._load_details(shown)
+        self._rows_by_id = {entry.id: self._add_row(entry, stats.get(entry.name)) for entry in shown}
+        self.rows = list(self._rows_by_id.values())
+        if self.selected not in self._rows_by_id:  # gewähltes Deck nicht mehr sichtbar (Suche): das oberste
+            self.selected = shown[0].id if shown else None
         if len(self.entries) > SHOWN:
             tk.Label(self.inner, text=f"+ {len(self.entries) - SHOWN} weitere – Suche nutzen", fg=MUTED, bg=BG,
                      font=self.font_small).pack(pady=int(8 * self.s))
+        self.loader.want(cid for entry in shown for cid in self._covers[entry.id])
         self._paint_all()
+        self._show_selected()
         if scroll:  # erst nach dem Layout (der Scrollbereich kennt die Zeilen dann)
             self.win.after(20, lambda: None if self.closed else self.canvas.yview_moveto(scroll))
         else:
             self.canvas.yview_moveto(0)
 
-    def _add_row(self, entry: HistoryEntry, bg: str, latest: bool) -> tk.Frame:
-        s = self.s
-        row = tk.Frame(self.inner, bg=bg, padx=int(8 * s), pady=int(5 * s), highlightthickness=1,
-                       highlightbackground=bg)
+    def _add_row(self, entry: HistoryEntry, stats) -> CardRow:
+        matches = stats.matches if stats is not None else 0
+        details = when(entry.imported_at) + (f", {entry.times}× importiert" if entry.times > 1 else "")
+        row = CardRow(self.inner, Row(
+            entry.name, details, warn="mit Lücken importiert" if entry.result != "ok" else "",
+            pictures=self._covers[entry.id], fan=True,
+            right=f"{stats.wins / matches * 100:.0f} %" if matches else "",
+            right_color=MUTED if matches < FEW_MATCHES else TEXT,
+            right_note=(f"{matches} Match" if matches == 1 else f"{matches} Matches") if matches else "keine Matches"),
+            self.photos, self.s, command=lambda: self._select(entry.id))
+        if 0 < matches < FEW_MATCHES:
+            add_tip(row, f"Erst {matches} von {FEW_MATCHES} Matches: nur eine grobe Richtung", self.s)
         row.pack(fill=tk.X)
-        text = tk.Frame(row, bg=bg)
-        text.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        top = tk.Frame(text, bg=bg)
-        top.pack(fill=tk.X)
-        if latest:
-            tk.Label(top, text="ZULETZT", fg=BG, bg=GOLD, font=font(SIZE_SMALL, s, bold=True),
-                     padx=int(4 * s)).pack(side=tk.LEFT, padx=(0, int(6 * s)))
-        tk.Label(top, text=entry.name, fg=TEXT, bg=bg, font=self.font_bold, anchor="w").pack(side=tk.LEFT)
-        details = [when(entry.imported_at), f"{entry.main} Main · {entry.extra} Extra"]
-        if entry.times > 1:
-            details.append(f"{entry.times}× importiert")
-        if entry.result != "ok":
-            details.append("⚠ mit Lücken")
-        tk.Label(text, text=" · ".join(details), fg=WARN if entry.result != "ok" else MUTED, bg=bg,
-                 font=self.font_small, anchor="w").pack(fill=tk.X)
-        # Klick auf die Zeile wählt das Deck (die Knöpfe oben wirken darauf)
-        clickable = [row, text, top] + [w for w in (*text.winfo_children(), *top.winfo_children())
-                                        if isinstance(w, tk.Label)]
-        self._rows_by_id[entry.id] = (row, bg, clickable)
-        for widget in clickable:
-            widget.config(cursor="hand2")
-            widget.bind("<Button-1>", lambda e, i=entry.id: self._select(i))
-            widget.bind("<Enter>", lambda e, i=entry.id: self._paint(i, hover=True))
-            widget.bind("<Leave>", lambda e, i=entry.id: self._paint(i))
         return row
 
-    def _paint(self, entry_id: int, hover: bool = False) -> None:
-        """Zeile einfärben: gewählt = HIGHLIGHT mit Goldrand, unter der Maus = LINE, sonst Grundfarbe."""
-        row, base, widgets = self._rows_by_id[entry_id]
-        chosen = entry_id == self.selected
-        color = HIGHLIGHT if chosen else LINE if hover else base
-        row.config(highlightbackground=GOLD if chosen else base)
-        for widget in widgets:
-            if widget.cget("bg") != GOLD:  # "ZULETZT" bleibt gold
-                widget.config(bg=color)
-
     def _paint_all(self) -> None:
-        for entry_id in self._rows_by_id:
-            self._paint(entry_id)
+        for entry_id, row in self._rows_by_id.items():
+            if row.selected != (entry_id == self.selected):
+                row.select(entry_id == self.selected)
 
     def _select(self, entry_id: int) -> None:
-        self.selected = entry_id
-        self._paint_all()
-        self._show_count()  # nimmt eine Meldung "Bitte Deck auswählen" zurück
+        if entry_id != self.selected:
+            self.selected = entry_id
+            self._paint_all()
+            self._show_selected()
+
+    # ── Leiste unten ──
+    def _entry(self) -> Optional[HistoryEntry]:
+        return next((e for e in self.entries if e.id == self.selected), None)
+
+    def _show_selected(self) -> None:
+        """Das gewählte Deck mit großen Bildern und den Knöpfen."""
+        s, entry = self.s, self._entry()
+        self.action_buttons.clear()
+        if entry is None:
+            self.strip.pack_forget()
+            return
+        self.strip.pack(side=tk.BOTTOM, fill=tk.X, padx=(0, int(EDGE_PAD * s)), pady=(int(8 * s), 0), before=self.area)
+        box = self.strip.content()
+        w, h = self.big_photos.size
+        self.cover = tk.Canvas(box, width=w + 2 * int(FAN_STEP * 1.6 * s), height=h, bg=RAIL, highlightthickness=0,
+                               bd=0)
+        self.cover.pack(side=tk.LEFT, anchor="n")
+        self._draw_cover()
+        text = tk.Frame(box, bg=RAIL)
+        text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(int(14 * s), 0))
+        tk.Label(text, text=entry.name, fg=TEXT, bg=RAIL, font=font(SIZE_TITLE, s, bold=True), anchor="w", padx=0,
+                 bd=0).pack(fill=tk.X)
+        tk.Label(text, text=f"{entry.main} Main, {entry.extra} Extra, {when(entry.imported_at)}", fg=MUTED, bg=RAIL,
+                 font=self.font_small, anchor="w", padx=0, bd=0).pack(fill=tk.X, pady=(int(2 * s), 0))
+        bar = tk.Frame(text, bg=RAIL)
+        bar.pack(side=tk.BOTTOM, fill=tk.X)
+        for label, role, action in (("Ansehen", "neutral", self._open), ("Importieren", "primary", self._import),
+                                    ("Code kopieren", "neutral", self._copy)):
+            button = RoundedButton(bar, text=label, command=lambda a=action: self._act(a), role=role,
+                                   font=self.font_bold, padx=int(11 * s), pady=int(5 * s))
+            button.pack(side=tk.LEFT, padx=(0, int(8 * s)))
+            self.action_buttons[label] = button
+        delete = icon_button(bar, DELETE, lambda: self._act(self._delete), s, role="danger")
+        delete.pack(side=tk.RIGHT)
+        add_tip(delete, "Aus dem Verlauf löschen", s)
+        self.action_buttons["Löschen"] = delete
+
+    def _draw_cover(self) -> None:
+        entry = self._entry()
+        if entry is None:
+            return
+        self.cover.delete("all")
+        for i in reversed(range(len(self._covers.get(entry.id, ())))):  # die erste Karte liegt vorn
+            photo = self.big_photos.get(self._covers[entry.id][i])
+            if photo is not None:
+                self.cover.create_image(i * int(FAN_STEP * 1.6 * self.s), 0, image=photo, anchor="nw")
 
     def _act(self, action: Callable[[HistoryEntry], None]) -> None:
-        """Knopf oben: auf das gewählte Deck anwenden, ohne Auswahl Hinweis in der Statuszeile."""
-        entry = next((e for e in self.entries if e.id == self.selected), None)
-        if entry is None:
-            self.count_label.config(text="Bitte Deck auswählen", fg=WARN)
-            return
-        action(entry)
+        entry = self._entry()
+        if entry is not None:
+            action(entry)
 
     def get_state(self) -> dict:
         return {"query": self.query.get(), "selected": self.selected, "scroll": self.canvas.yview()[0]}
@@ -264,6 +294,16 @@ class HistoryPanel:
 
     def _copy(self, entry: HistoryEntry) -> None:
         self.on_copy(entry.code)
+        button = self.action_buttons["Code kopieren"]
+        button.config(text="Kopiert ✓")
+        if self._copied_job is not None:
+            self.win.after_cancel(self._copied_job)
+
+        def restore() -> None:
+            self._copied_job = None
+            if button.winfo_exists():
+                button.config(text="Code kopieren")
+        self._copied_job = self.win.after(COPIED_MS, restore)
 
     def _delete(self, entry: HistoryEntry) -> None:
         if not ask_choice(self.master, "Deck löschen", f"„{entry.name}“ ({when(entry.imported_at)}) löschen?",
@@ -278,6 +318,9 @@ class HistoryPanel:
             return
         self.closed = True
         self._cancel_search()
+        self.loader.close()
+        if self._copied_job is not None:
+            self.win.after_cancel(self._copied_job)
         try:
             self.state = self.get_state()
         except tk.TclError:

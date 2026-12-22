@@ -303,7 +303,7 @@ class ComboPanelTest(unittest.TestCase):
 
     def test_list_filter_detail_and_back(self):
         panel = self.open(["Elfnote"], FakeSession())
-        self.assertIn("Elfnote: 3 Combos, 2 mit deinem Deck spielbar", panel.status_label.cget("text"))
+        self.assertEqual(panel.filter_segment.labels, {True: "Spielbar 2", False: "Alle 3"})
         rows = panel.inner.winfo_children()
         self.assertEqual(len(rows), 2)  # nur spielbare
         texts = self.texts(panel.inner)
@@ -316,13 +316,12 @@ class ComboPanelTest(unittest.TestCase):
         self.assertEqual(self.canvas_texts(first).count("?"), 0)  # Tinia Loop: Tinia + beliebig (Non-FIRE)
         self.assertEqual(self.canvas_types(first).count("rectangle"), 2)
         self.assertEqual(self.canvas_texts(second).count("?"), 0)  # Regina
-        self.assertEqual(panel.filter_btn.cget("text"), "Nur spielbare")
-        panel.filter_btn.invoke()
-        self.assertEqual(panel.filter_btn.cget("text"), "Alle")
+        panel.filter_segment.invoke(False)
+        self.root.update()  # Zeilen zeichnen sich beim Anzeigen
         texts = self.texts(panel.inner)
         self.assertIn("Braucht Ash", texts)
         self.assertIn("Fehlt: Ash Blossom & Joyous Spring", texts)
-        panel.filter_btn.invoke()
+        panel.filter_segment.invoke(True)
         self.root.update()  # erst anzeigen, sonst kommt der Klick nicht an
         # Klick auf die erste Zeile (Tinia Loop: empfohlen) → Detailansicht
         panel.inner.winfo_children()[0].event_generate("<Button-1>")
@@ -344,12 +343,12 @@ class ComboPanelTest(unittest.TestCase):
         self.assertIn("◆ Wenn Ash kommt", texts)
         self.assertIn("▸ Add Lucina", texts)
         self.assertIn("Nibiru, the Primal Being, Ash Blossom & Joyous Spring", texts)
-        self.assertIn("von Raijn · ▲ 2 · Stand 02.10.2026", texts)
+        self.assertIn("von Raijn · 2 Stimmen · Stand 02.10.2026", texts)
         self.assertIn("beliebig: Any Non-FIRE Monster", texts)
-        self.assertIn("Elfnote Tinia", panel.grid.texts())  # ohne Bild: Name als Platzhalter
+        self.assertIn("Elfnote Tinia", " ".join(panel.grid.texts()).replace("\n", " "))
         self.assertFalse([w for w in panel.grid.canvas.master.winfo_children() if isinstance(w, DarkScrollbar)])
         self.assertEqual([w.cget("text") for w in panel.bar.winfo_children()],
-                         ["← Zurück", "Im Browser öffnen"])
+                         ["Zurück zur Liste", "Im Browser öffnen"])
         panel.bar.winfo_children()[0].invoke()
         self.assertIsNone(panel.detail)
         self.assertEqual(len(panel.inner.winfo_children()), 2)
@@ -370,7 +369,7 @@ class ComboPanelTest(unittest.TestCase):
         self.assertEqual(self.canvas_texts(row).count("?"), 0)
         ovals = [i for i in row.find_all() if row.type(i) == "oval"]
         self.assertEqual([row.itemcget(i, "fill") for i in ovals], ["#d32f2f"])
-        self.assertEqual(self.canvas_types(row).count("line"), 0)  # nicht verneint: kein Schrägstrich
+        self.assertEqual(self.canvas_types(row).count("line"), 1)  # nur die Trennlinie, kein Schrägstrich
         self.assertIn("FIRE", self.canvas_texts(row))  # 30 px breit: Name oben im Symbol
         # Detail: Symbol vor der Zeile "beliebig: …"
         panel.show_combo(0)
@@ -387,7 +386,7 @@ class ComboPanelTest(unittest.TestCase):
         panel = self.start_panel("Any Non-WIND monster")
         row = self.canvases(panel.inner)[0]
         self.assertEqual(self.canvas_types(row).count("oval"), 1)
-        lines = [i for i in row.find_all() if row.type(i) == "line"]  # dunkle Unterlage, darüber der weiße Strich
+        lines = [i for i in row.find_all() if row.type(i) == "line"][:2]  # dunkle Unterlage, darüber der weiße Strich
         self.assertEqual([row.itemcget(i, "fill") for i in lines], ["#111111", "#ffffff"])
         panel.close()
         panel = self.start_panel("Fire or Wind monster")
@@ -582,7 +581,8 @@ class ComboPanelTest(unittest.TestCase):
         panel = self.open(["Elfnote", "Hybrid"], FakeSession(), db)
         self.assertEqual(len(panel.sets), 2)
         panel.show_type(1)
-        self.assertIn("Hybrid: 1 Combos", panel.status_label.cget("text"))
+        self.assertEqual((panel.type_segment.labels, panel.filter_segment.labels[False]),
+                         ({0: "Elfnote", 1: "Hybrid"}, "Alle 1"))
         panel.close()
 
 

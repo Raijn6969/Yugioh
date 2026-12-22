@@ -235,7 +235,7 @@ class MatchupPanelTest(unittest.TestCase):
         text = panel.info_label.cget("text")
         self.assertIn("Noch keine Gegner-Decks mit „Ohne Daten“", text)
         self.assertIn("Gegner-Deck", text.splitlines()[1])
-        self.assertTrue(panel.tiles_frame.winfo_manager())  # Kacheln der Alle-Decks-Ansicht da
+        self.assertTrue(panel.sum_label.winfo_manager())  # Zahlen der Alle-Decks-Ansicht da
         panel.close()
         self.panel = MatchupPanel(self.root, self.db, {}, lambda: None, on_close=lambda: None)
 
@@ -247,28 +247,34 @@ class MatchupPanelTest(unittest.TestCase):
             result += self.texts(child)
         return result
 
+    def pump(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            self.root.update()
+            time.sleep(0.01)
+
     def test_threats_of_this_deck_then_all_decks(self):
-        self.assertEqual({k: v.cget("text") for k, v in self.panel.tiles.items()},
-                         {"opponents": "3", "per_deck": "1,0", "winrate": "67 %"})
+        self.pump(0.6)  # die Zahl zählt hoch
+        self.assertEqual((self.panel.rate_label.cget("text"), self.panel.sum_label.cget("text")),
+                         ("67 %", "Winrate in 3 Matches, im Schnitt 1,0 Störkarten pro Deck"))
         self.assertIn("1 weitere ohne Gegner-Deck", self.panel.info_label.cget("text"))
-        texts = self.panel.grid.texts()
+        texts = [text.replace("\n", " ") for text in self.panel.grid.texts()]
         self.assertIn("Ash Blossom & Joyous Spring", texts)  # ohne Bild: Name als Platzhalter
         self.assertIn("67 %", texts)       # Ash in 2 von 3 Gegner-Decks
-        self.assertIn("Win 50 %", texts)
-        self.panel.filter_buttons["decks"].invoke()
+        self.assertIn("50 %", texts)       # deine Winrate dagegen
+        self.panel.deck_segment.invoke(False)
         self.wait()
-        self.assertEqual(self.panel.tiles["opponents"].cget("text"), "4")
+        self.assertIn("Winrate in 4 Matches", self.panel.sum_label.cget("text"))
 
     def test_details_on_hover(self):
-        self.assertTrue(self.panel.grid.canvas.tag_bind("tile0", "<Enter>"))  # Karte reagiert aufs Darüberfahren
-        self.panel._show_tip(mock.Mock(x_root=10, y_root=10), self.panel.matchup.threats[0])
+        self.panel.grid.hover(0, mock.Mock(x_root=10, y_root=10))  # Karte reagiert aufs Darüberfahren
         self.root.update()
         text = "\n".join(self.texts(self.panel._tip))
         self.assertIn("Handtrap · in 2 von 3 Gegner-Decks", text)
         self.assertIn("Gegen Decks mit der Karte: 50 % · 1–1", text)
         self.assertIn("als Erster 100 % · als Zweiter 0 %", text)
         self.assertIn("Ohne die Karte: 100 % · 1–0", text)
-        self.panel._hide_tip()
+        self.panel.grid.hover(None, None)
         self.assertIsNone(self.panel._tip)
 
     def test_hint_how_many_opponent_decks_come_from_replays(self):
@@ -279,7 +285,7 @@ class MatchupPanelTest(unittest.TestCase):
             self.panel.refresh()
             self.wait()
             text = self.panel.info_label.cget("text")
-            self.assertIn(expected, text)
+            self.assertIn(expected, self.panel.sum_label.cget("text"))
             self.assertIn("1 Gegnerdeck vollständig aus Replays" if did == 6 else "2 Gegnerdecks vollständig aus "
                           "Replays", text)
 
@@ -288,12 +294,24 @@ class MatchupPanelTest(unittest.TestCase):
         self.panel.refresh()
         self.wait()
         self.assertIn("Match History", self.panel.info_label.cget("text"))
-        self.assertEqual((self.panel.tiles_frame.winfo_manager(), self.panel.footer.winfo_manager()), ("", ""))
+        self.assertEqual((self.panel.sum_label.winfo_manager(), self.panel.strip.winfo_manager()), ("", ""))
         self.panel.deck_name, self.panel.db, self.panel.only_deck = "Ryzeal", self.db, True
         self.panel.refresh()
         self.wait()
-        self.assertEqual((self.panel.tiles_frame.winfo_manager(), self.panel.footer.winfo_manager()),
-                         ("pack", "pack"))
+        self.assertEqual(self.panel.sum_label.winfo_manager(), "pack")
+
+    def test_few_matches_are_faded_and_worst_cards_get_a_strip(self):
+        from matchup_panel import worst
+        self.assertTrue(all(tile.faded for tile in self.panel.grid.tiles))  # je Karte weniger als 5 Matches
+        self.assertEqual(self.panel.strip.winfo_manager(), "")
+        for did in range(20, 28):  # 8 Niederlagen gegen Imperm, 12 Siege gegen Ash
+            add(self.db, did, mh.LOSS, True, [IMPERM], at=time.time())
+        for did in range(30, 42):
+            add(self.db, did, mh.WIN, True, [ASH], at=time.time())
+        self.panel.refresh()
+        self.wait()
+        self.assertEqual(len(worst(self.panel.matchup)), 1)
+        self.assertEqual(self.panel.strip.winfo_manager(), "pack")
 
 
 if __name__ == "__main__":

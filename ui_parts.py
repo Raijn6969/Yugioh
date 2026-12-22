@@ -12,7 +12,8 @@ import motion
 from dark_scrollbar import DarkScrollbar, bind_wheel
 from rounded_button import shared_body
 from window_style import (BG, EDGE, HIGHLIGHT, INK, LINE, MUTED, PANEL, RADIUS, RADIUS_BIG, RAIL,
-                          SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, TRACK, font, icon_font, show_tip)
+                          SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, TRACK, allow_typing, font, icon_font,
+                          place_in_work_area, show_tip)
 
 TIP_DELAY_MS = 250
 EDGE_PAD = 15  # Rand der Ansichten rechts (links gibt ihn das Deck-Fenster vor)
@@ -45,6 +46,24 @@ def add_tip(widget: tk.Misc, text, scale: float = 1.0) -> None:
     widget.bind("<Enter>", enter, add="+")
     for event in ("<Leave>", "<ButtonPress>", "<Unmap>", "<Destroy>"):
         widget.bind(event, hide, add="+")
+
+
+def card_tip(master: tk.Misc, event, title: str, detail: str = "", scale: float = 1.0) -> tk.Toplevel:
+    """Tooltip neben der Maus: Name kräftig, darunter die Einzelheiten. Der Aufrufer zerstört ihn beim Verlassen."""
+    tip = tk.Toplevel(master, bg=TEXT)
+    tip.overrideredirect(True)
+    tip.attributes("-topmost", True)
+    box = tk.Frame(tip, bg=TEXT, padx=int(9 * scale), pady=int(5 * scale))
+    box.pack()
+    for text, bold in ((title, True), (detail, False)):
+        if text:
+            tk.Label(box, text=text, fg=INK, bg=TEXT, font=font(SIZE_SMALL, scale, bold=bold), anchor="w", bd=0,
+                     justify=tk.LEFT, wraplength=int(340 * scale)).pack(fill=tk.X)
+    tip.update_idletasks()
+    x, y = place_in_work_area(event.x_root + int(14 * scale), event.y_root + int(16 * scale), tip.winfo_reqwidth(),
+                              tip.winfo_reqheight(), master)
+    tip.geometry(f"+{x}+{y}")
+    return tip
 
 
 # ── Umschalter ──
@@ -129,7 +148,8 @@ class Segment(tk.Canvas):
                 self.create_line(x, int(7 * s), x, height - int(7 * s), fill=TRACK)
         if right - left > 4:
             pad = int(2 * s) + 1
-            self._images.append(shared_body(self, right - left - 2, height - 2 * pad, RADIUS - 1, HIGHLIGHT, TEXT, RAIL))
+            self._images.append(shared_body(self, right - left - 2, height - 2 * pad, RADIUS - 1, HIGHLIGHT, TEXT,
+                                            RAIL))
             self.create_image(left + 1, pad, image=self._images[1], anchor="nw")
         for key, (x1, x2) in self._cells.items():
             self.create_text((x1 + x2) // 2, height // 2, text=self.labels[key], font=self.tk_font,
@@ -359,6 +379,38 @@ class Rail(tk.Canvas):
             self.create_line(x, 0, x, self.winfo_height(), fill=TRACK)
 
 
+# ── Eingabefeld ──
+class Field(tk.Frame):
+    """Eingabefeld mit Rand, Innenabstand, Hinweistext (solange leer) und optional einem Symbol rechts."""
+
+    def __init__(self, master: tk.Misc, variable: tk.StringVar, hint: str = "", scale: float = 1.0, glyph: str = "",
+                 bg: str = RAIL):
+        super().__init__(master, bg=bg, highlightthickness=1, highlightbackground=EDGE, highlightcolor=TEXT)
+        self.variable = variable
+        self.entry = tk.Entry(self, textvariable=variable, bg=bg, fg=TEXT, insertbackground=TEXT, relief=tk.FLAT,
+                              font=font(SIZE_TEXT, scale), width=8, bd=0, highlightthickness=0)
+        if glyph:
+            tk.Label(self, text=glyph, fg=MUTED, bg=bg, font=icon_font(SIZE_TEXT, scale)).pack(
+                side=tk.RIGHT, padx=int(8 * scale))
+        self.entry.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=int(9 * scale), pady=int(5 * scale))
+        self.hint = tk.Label(self.entry, text=hint, fg=MUTED, bg=bg, font=font(SIZE_TEXT, scale), padx=0, bd=0,
+                             cursor="xterm")
+        self.hint.bind("<Button-1>", lambda e: self.entry.event_generate("<Button-1>"))
+        allow_typing(self.entry)
+        self.entry.bind("<FocusIn>", lambda e: self.config(highlightbackground=TEXT), add="+")
+        self.entry.bind("<FocusOut>", lambda e: self.config(highlightbackground=EDGE), add="+")
+        variable.trace_add("write", lambda *_: self._show_hint())
+        self._show_hint()
+
+    def _show_hint(self) -> None:
+        if not self.hint.winfo_exists():
+            return
+        if self.variable.get():
+            self.hint.place_forget()
+        else:
+            self.hint.place(x=0, rely=0.5, anchor="w")
+
+
 # ── Scrollbarer Bereich ──
 class ScrollFrame(tk.Frame):
     """Scrollbarer Inhalt in `inner`. Der Inhalt endet 15 px vor dem rechten Fensterrand, in diesem Streifen liegt die
@@ -419,7 +471,8 @@ class Strip(tk.Canvas):
 # ── Ladeansicht ──
 class Skeleton(tk.Canvas):
     """Graue Platzhalter in der Form des kommenden Inhalts, solange er aus dem Internet lädt: kind "rows" (Listen mit
-    Kartenbildern) oder "grid" (Kartenraster). Pulsiert langsam und nur, solange sie zu sehen ist; stop() entfernt sie."""
+    Kartenbildern) oder "grid" (Kartenraster). Pulsiert langsam und nur, solange sie zu sehen ist; stop()
+    entfernt sie."""
 
     PULSE_MS = 1100
 
