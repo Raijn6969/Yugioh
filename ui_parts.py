@@ -375,9 +375,11 @@ class Rail(tk.Canvas):
         for number, (name, item) in enumerate(self.items.items()):
             shown = min(1.0, max(0.0, self._open * 1.5 - number * 0.5 / len(self.items)))
             color = TEXT if name in (self.current, self._hover) else MUTED
-            self.coords(f"name{number}", self.closed_width + int(4 * self.s) - round(14 * self.s * (1 - shown)),
+            self.coords(f"name{number}", self.closed_width + int(4 * self.s) - round(8 * self.s * (1 - shown)),
                         item.y + int(self.TILE * self.s) // 2)
-            self.itemconfigure(f"name{number}", fill=motion.mix(RAIL, color, shown))
+            # zugeklappt ganz weg: In Hintergrundfarbe stünde der Name sonst dunkel auf der hellen Marke
+            self.itemconfigure(f"name{number}", fill=motion.mix(RAIL, color, shown),
+                               state=tk.NORMAL if shown else tk.HIDDEN)
 
     def _draw(self) -> None:
         self.delete("all")

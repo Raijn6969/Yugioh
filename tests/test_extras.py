@@ -1107,6 +1107,17 @@ class ExtrasPanelTest(unittest.TestCase):
         self.pump(0.4)
         self.assertEqual(int(rail.cget("width")), rail.closed_width)
 
+    def test_rail_names_never_lie_on_the_bright_mark(self):
+        rail = self.panel.rail
+        rail.select("Matchup")
+        self.pump(0.4)
+        names = [f"name{i}" for i in range(len(rail.items))]
+        self.assertEqual({rail.itemcget(n, "state") for n in names}, {"hidden"})
+        mark_end = int(6 * rail.s) + int(rail.TILE * rail.s)
+        for rail._open in (0.05, 0.3, 1.0):
+            rail._place_names()
+            self.assertTrue(all(rail.coords(n)[0] >= mark_end for n in names))
+
     def test_rail_opens_again_after_a_click_when_the_mouse_moves_on(self):
         rail = self.panel.rail
         rail._set_hover("Verlauf")
