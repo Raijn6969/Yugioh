@@ -111,5 +111,9 @@ def tween(widget: tk.Misc, ms: int, step: Callable[[float], None], done: Optiona
 
 
 def count_to(label: tk.Label, start: float, end: float, text: Callable[[float], str], ms: int = SLOW) -> Tween:
-    """Zahl in einem Label von start nach end zählen lassen."""
-    return tween(label, ms, lambda q: label.config(text=text(start + (end - start) * q)))
+    """Zahl in einem Label von start nach end zählen lassen; eine noch laufende Zählung im selben Label endet."""
+    running = label.__dict__.get("_count")
+    if running is not None:
+        running.cancel()
+    label._count = tween(label, ms, lambda q: label.config(text=text(start + (end - start) * q)))
+    return label._count

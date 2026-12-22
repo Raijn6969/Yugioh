@@ -858,6 +858,8 @@ class MasterDuelImporter:
         self.speed_var.set(SPEED_PROFILES[self._current_speed_index()][0])
         self._refresh_speed_button()
         self._update_speed_button()
+        if not self._use_memory():
+            self._hide_memory_alert()
 
     def _check_overlay_position(self):
         """Warnt im Status, wenn das Overlay dort liegt, wo Import/Export klicken (Klicks träfen das Overlay)."""

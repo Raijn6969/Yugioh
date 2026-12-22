@@ -6,14 +6,18 @@ import tkinter as tk
 import unittest
 from unittest import mock
 
+from PIL import Image
+
 import card_images
 import motion
 from card_grid import CardGrid
 from card_list import CardRow, Row, clip_lines
+from deck_wall import CardWall, WallCard
 from history_panel import cover_cards
+from hover_card import HoverCard, HoverContent
 from ui_parts import Field, Segment
 from window_style import BG
-from winrate_parts import chart_range
+from winrate_parts import Hero, chart_range
 
 
 class PureTest(unittest.TestCase):
@@ -51,6 +55,37 @@ class WidgetTest(unittest.TestCase):
         while time.time() < end:
             self.root.update()
             time.sleep(0.01)
+
+    def test_a_card_of_the_wall_sinks_again_if_the_mouse_leaves_at_once(self):
+        """Schnell über die Wand gefahren: Das Anheben ist noch nicht losgelaufen, wenn die Maus schon weg ist."""
+        wall = CardWall(self.root, 1.0, lambda key: None, tempfile.mkdtemp())
+        self.addCleanup(wall.close)
+        wall.set_cards([WallCard("1", "Ash", 3, "33 %", "handtrap", "Ash")])
+        item = wall.items[0]
+        wall._set_hover(item)
+        wall._set_hover(None)
+        self.pump(0.3)
+        self.assertEqual(item.lift, 0.0)
+
+    def test_a_new_number_ends_the_running_count(self):
+        hero = Hero(self.root, 1.0)
+        hero.show(3, 5, "", "")
+        self.pump(0.05)
+        hero.show(0, 0, "Noch keine Matches", "")
+        self.pump(0.5)
+        self.assertEqual(hero.value.cget("text"), "–")
+
+    def test_hover_card_shows_a_picture_that_was_loaded_meanwhile(self):
+        folder = tempfile.mkdtemp()
+        card = HoverCard(self.root, 1.0, folder)
+        self.addCleanup(card.destroy)
+
+        def pictures():
+            card.show((0, 0, 10, 10), "Ash", lambda: HoverContent("Ash", "", [], picture="1"))
+            return [i for i in card.canvas.find_all() if card.canvas.type(i) == "image"]
+        self.assertEqual(pictures(), [])
+        Image.new("RGB", (58, 85), "red").save(os.path.join(folder, "1.jpg"))
+        self.assertEqual(len(pictures()), 1)
 
     def test_segment_reports_only_a_changed_choice(self):
         calls = []

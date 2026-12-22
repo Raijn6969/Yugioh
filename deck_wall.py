@@ -274,10 +274,10 @@ class CardWall(tk.Frame):
     def _raise(self, item: _Item) -> None:
         up = item is self._hover or item.card.key in (self.selected, self.highlighted)
         start, end = item.lift, float(up)
+        if item.lifting is not None:  # auch wenn sie noch nicht losgelaufen ist: sonst bliebe die Karte oben
+            item.lifting.cancel()
         if start == end:
             return
-        if item.lifting is not None:
-            item.lifting.cancel()
 
         def step(q: float) -> None:
             item.lift = start + (end - start) * q

@@ -150,6 +150,7 @@ class HoverCard:
         c.delete("all")
         self._images, self._bars = [], []
         x, y, bottom = pad, pad, pad
+        self.photos.forget_missing()  # beim letzten Mal vielleicht noch nicht geladen
         photo = self.photos.get(content.picture) if content.picture else None
         if photo is not None:
             c.create_image(pad, pad, image=photo, anchor="nw")

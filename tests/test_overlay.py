@@ -582,6 +582,9 @@ class OverlayTest(unittest.TestCase):
         app._show_memory_alert()
         app._set_read_method("ocr")
         self.assertEqual((shown(), app.config["READ_METHOD"]), ((True, False), "ocr"))
+        app._show_memory_alert()
+        app._on_settings_changed()  # in den Optionen des Deck-Fensters umgestellt
+        self.assertEqual(shown(), (True, False))
 
     def test_progress_line_follows_scan_and_import_and_ends_empty(self):
         root, app = self.memory_app()

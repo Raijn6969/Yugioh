@@ -62,7 +62,8 @@ class Hero(tk.Frame):
         self.line.config(text=line)
         self.note.config(text=note)
         if not matches:
-            self.value.config(text="–", fg=MUTED)
+            self.value.config(fg=MUTED)
+            motion.count_to(self.value, 0, 0, lambda v: "–", 0)
             self._shown = 0.0
             return
         self.value.config(fg=TEXT if matches >= FEW_MATCHES else MUTED)

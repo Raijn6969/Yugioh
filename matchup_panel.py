@@ -221,7 +221,7 @@ class MatchupPanel:
             self._shown_rate = target
         else:  # ohne Daten wäre es nur ein Null-Wert ohne Bezug
             self.sum_label.pack_forget()
-            self.rate_label.config(text="")
+            motion.count_to(self.rate_label, 0, 0, lambda v: "", 0)
         self._render_threats(animate=True)
 
     def _render_threats(self, animate: bool = False) -> None:
