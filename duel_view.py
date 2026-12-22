@@ -993,7 +993,8 @@ class DuelView:
         main, extra = deck
         pile_w = int(CARD[0] * s * 1.25)
         c.create_text(x0 + int(8 * s), y0 + int(6 * s),
-                      text=("Gegner" if opp else "Du") + (f": {label}" if label else ""), fill=BAD if opp else TEXT, font=self.font_small_bold, anchor="nw")
+                      text=("Gegner" if opp else "Du") + (f": {label}" if label else ""), fill=BAD if opp else TEXT,
+                      font=self.font_small_bold, anchor="nw")
         # Stapel: Gegner Deck links / Extra rechts, du Extra links / Deck rechts (wie in Master Duel)
         left, right = (("Deck", len(main)), ("Extra Deck", len(extra))) if opp else \
             (("Extra Deck", len(extra)), ("Deck", len(main)))
