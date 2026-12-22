@@ -41,6 +41,7 @@ BATCH = 50  # IDs pro Anfrage (YGOPRODeck erlaubt mehrere IDs, der Link bleibt k
 COLUMNS = "id, name, type, frame, race, level, archetype, desc"
 HISTORY_MIN_COPIES = 3  # Archetyp zählt für den Deck-Namen ab so vielen Karten
 ARCHETYPE_MIN_CARDS = 3   # so viele verschiedene Karten machen einen Archetyp zum Deck-Typ (siehe deck_archetypes)
+NAMES_VERSION = "2"       # erhöhen, wenn sich die Namensregel (_describe) ändert: rename_decks läuft dann einmal
 ARCHETYPES_MAX = 3        # höchstens so viele Deck-Typen (Mischdeck)
 _recover_lock = threading.Lock()  # Match-, Review- und UI-Thread öffnen die Datenbank evtl. gleichzeitig
 _checked: set = set()             # Pfade, deren Integrität in diesem Programmlauf schon geprüft wurde
@@ -733,6 +734,41 @@ class CardStatsDB:
         """Name eines Decks aus seinen Archetypen (wie im Verlauf)."""
         return self._describe([str(c) for c in card_ids])[0]
 
+    def rename_decks(self) -> int:
+        """Decknamen in Verlauf, Matches und Side-Profilen nach der heutigen Namensregel neu bilden – einmal je
+        NAMES_VERSION, vorher eine eigene Sicherung (ohne sie bleibt alles, wie es ist). Returns: geänderte Decks."""
+        with self._connect() as con:
+            if con.execute("SELECT 1 FROM meta WHERE key = 'names_version' AND value = ?", (NAMES_VERSION,)).fetchone():
+                return 0
+            decks = con.execute("""SELECT name, code FROM deck_history UNION SELECT deck_name, deck_code FROM matches
+                                   UNION SELECT opp_name, opp_code FROM matches""").fetchall()
+        changed = {}  # (alter Name, Code) → neuer Name
+        for name, code in decks:
+            ids = [line.strip() for line in (code or "").splitlines() if line.strip().isdigit()]
+            if name and self.infos(ids):  # ohne Code oder Kartendaten bleibt der Name
+                new = self.deck_name(ids)
+                if new != name:
+                    changed[(name, code)] = new
+        if changed:
+            target = os.path.join(db_backup.folder_for(self.path),
+                                  f"vor_umbenennung_{time.strftime('%Y-%m-%d_%H%M%S')}.db")
+            if not db_backup.copy_database(self.path, target):
+                return 0
+        with self._connect() as con:  # alles oder nichts
+            for (name, code), new in changed.items():
+                con.execute("UPDATE deck_history SET name = ? WHERE name = ? AND code = ?", (new, name, code))
+                con.execute("UPDATE matches SET deck_name = ? WHERE deck_name = ? AND deck_code = ?", (new, name, code))
+                con.execute("UPDATE matches SET opp_name = ? WHERE opp_name = ? AND opp_code = ?", (new, name, code))
+            # Side-Profile kennen nur den Namen; heißt eins unter dem neuen Decknamen schon so, bleibt das alte stehen
+            own = {row[0] for row in con.execute("SELECT name FROM deck_history UNION SELECT deck_name FROM matches")}
+            for (name, _), new in changed.items():
+                if name not in own and new in own:
+                    con.execute("UPDATE OR IGNORE side_profiles SET deck_name = ? WHERE deck_name = ?", (new, name))
+            con.execute("INSERT OR REPLACE INTO meta VALUES ('names_version', ?)", (NAMES_VERSION,))
+        if changed:
+            dlog(f"[DATENBANK] {len(changed)} Decks nach der neuen Regel umbenannt.")
+        return len(changed)
+
     # ── Matches (Winrate-Tracker) ──
     def unconfirmed_dids(self) -> set:
         """Duell-IDs der live erfassten Duelle seit dem letzten Blick in die Match History."""
@@ -1044,9 +1080,10 @@ class CardStatsDB:
                 if classify_handtrap(info.card_type, info.frame, info.desc, info.name).handtrap:
                     staples.add(info.archetype)
         ranked = sorted(weight, key=lambda a: -weight[a])
-        # Name: die Archetypen mit den meisten Karten (mind. HISTORY_MIN_COPIES), höchstens zwei – ohne Handtraps
-        # (3× Maxx "C" macht noch kein „"C"“-Deck)
-        main_types = [a for a in ranked if weight[a] >= HISTORY_MIN_COPIES and a not in staples][:2]
+        # Name: höchstens zwei Archetypen des Decks. Hat keiner genug verschiedene Karten, der mit den meisten Kopien
+        # (mind. HISTORY_MIN_COPIES), aber ohne Handtraps (3× Maxx "C" macht noch kein „"C"“-Deck)
+        main_types = (deck_archetypes((self.info(cid), 1) for cid in card_ids)
+                      or [a for a in ranked if weight[a] >= HISTORY_MIN_COPIES and a not in staples])[:2]
         if main_types:
             name = " / ".join(main_types)
         elif names:

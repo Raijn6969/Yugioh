@@ -12,6 +12,7 @@ from unittest import mock
 
 from PIL import Image, ImageDraw
 
+import card_stats
 import deck_analysis
 import deck_export
 import md_layout
@@ -473,6 +474,37 @@ def make_scan(main_names, extra_names=(), signatures=None):
              ("Extra", md_layout.deck_slot_positions(len(extra_names), md_layout.EXTRA_FIRST_Y, 2),
               md_layout.deck_columns(len(extra_names), 2))]
     return deck_export.DeckScan(FRAME, zones, cards, signatures or {})
+
+
+class RenameDecksTest(unittest.TestCase):
+    def test_old_names_follow_the_new_rule_once_with_a_backup(self):
+        path = os.path.join(tempfile.mkdtemp(), "stats.db")
+        ritual = [f"{i}" for i in range(1, 5)]
+        cards = {cid: info(cid, "lukias")._replace(name=f"Ritual {cid}", archetype="Ritual") for cid in ritual}
+        cards.update({cid: info(cid, "lukias")._replace(name=f"Branded {cid}", archetype="Branded") for cid in "89"})
+        db = CardStatsDB(path, fetch=lambda ids: {c: cards[c] for c in ids if c in cards}, base_path=None)
+        db.ensure(cards)
+        ids = ritual * 3 + ["8", "8", "9"]
+        code = "#main\n" + "\n".join(ids)
+        db.add_history(code, ids)
+        old = "Ritual / Branded"
+        with db._connect() as con:
+            con.execute("UPDATE deck_history SET name = ?", (old,))
+            con.execute("DELETE FROM meta WHERE key = 'names_version'")
+            con.execute("INSERT INTO matches (did, deck_name, deck_code, opp_name, opp_code) VALUES ('a', ?, ?, ?, '')",
+                        (old, code, old))
+            con.execute("INSERT INTO side_profiles VALUES (?, 'Erster', '{}', '{}', 1)", (old,))
+        with mock.patch.object(card_stats.db_backup, "copy_database", return_value=False):
+            self.assertEqual(db.rename_decks(), 0)      # keine Sicherung → nichts ändern
+        self.assertEqual(db.history()[0].name, old)
+        self.assertEqual(db.rename_decks(), 1)
+        self.assertEqual(db.history()[0].name, "Ritual")
+        with db._connect() as con:                       # Gegner ohne Decklist behält seinen Namen
+            self.assertEqual(con.execute("SELECT deck_name, opp_name FROM matches").fetchall(), [("Ritual", old)])
+        self.assertEqual([p.deck_name for p in db.side_profiles(None)], ["Ritual"])
+        saved = os.listdir(os.path.join(os.path.dirname(path), "backups"))
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(db.rename_decks(), 0)           # nur einmal
 
 
 class DeckAnalysisTest(unittest.TestCase):

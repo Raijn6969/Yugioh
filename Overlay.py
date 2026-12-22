@@ -346,7 +346,14 @@ class MasterDuelImporter:
         Programm über Mitternacht läuft)."""
         import card_stats
         import db_backup
-        threading.Thread(target=db_backup.backup, args=(card_stats.DB_FILE,), daemon=True, name="backup").start()
+
+        def work():
+            db_backup.backup(card_stats.DB_FILE)
+            try:
+                card_stats.CardStatsDB().rename_decks()  # nur nach einer neuen Namensregel
+            except Exception as e:  # gesperrt …: beim nächsten Mal
+                dlog(f"[DATENBANK] Decks nicht umbenannt: {e}")
+        threading.Thread(target=work, daemon=True, name="backup").start()
         self._after_ids["backup"] = self.root.after(db_backup.CHECK_INTERVAL_MS, self._backup_database)
 
     def load_config(self):

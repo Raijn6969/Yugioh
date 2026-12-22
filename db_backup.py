@@ -44,9 +44,21 @@ def backup(db_path: str, folder: Optional[str] = None, today: Optional[datetime.
     target = os.path.join(folder, f"{PREFIX}{today.isoformat()}.db")
     if os.path.exists(target):
         return None
+    if not copy_database(db_path, target):
+        return None
+    for old in backups(folder)[:-keep]:
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+    return target
+
+
+def copy_database(db_path: str, target: str) -> bool:
+    """In sich stimmige Kopie nach target; False (mit Log), wenn es nicht ging."""
     partial = target + ".tmp"
     try:
-        os.makedirs(folder, exist_ok=True)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
         source = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
         try:
             copy = sqlite3.connect(partial)
@@ -63,11 +75,6 @@ def backup(db_path: str, folder: Optional[str] = None, today: Optional[datetime.
             os.remove(partial)
         except OSError:
             pass
-        return None
-    for old in backups(folder)[:-keep]:
-        try:
-            os.remove(old)
-        except OSError:
-            pass
+        return False
     dlog(f"[SICHERUNG] Datenbank gesichert: {target}")
-    return target
+    return True
