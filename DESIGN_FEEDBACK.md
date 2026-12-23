@@ -51,6 +51,10 @@ Stand: 23.12.2026
 - Keine Dauerschleifen.
 
 ### Gesamteindruck
+- **Nie der Claude-Standardlook**, weder im Importer noch in Entwürfen und Vorschaubildern. Dazu zählen: cremefarbener Grund
+  mit Serifenschrift und Terrakotta; fast schwarze Seite mit gleichförmigen runden Kästen im Raster und einer Akzentfarbe;
+  kleine Buchstaben- oder Nummernschilder vor Überschriften; Verläufe und weiche Schatten als bloße Deko.
+  Stattdessen vom Spiel ausgehen: Karten, Kartenarten, Folie, Duellfeld. Vorschauen zeigen die echten Fenster ohne Beiwerk.
 - Hochwertig und lebendig, nicht „zu KI-mäßig“.
 - Vorbilder, die gefallen: Pinger (Animationen), Apple (Gruppen, Reaktion beim Drücken), Entwürfe aus Google Antigravity,
   die Farben aus der DESIGN.md „Luro“.
@@ -91,10 +95,12 @@ Stand: 23.12.2026
   weicher, kleine Animationen. Kartenwand gefällt, Artwork gefällt, Kartenansicht bleibt.
 - **23.12.2026** Zahlen im Verlauf nicht selbsterklärend. Klick auf „Side“ hakte. Tray: Menü offen lassen, Schalter
   animieren, Knöpfe klarer trennen, nur Symbole, keine so starken Farben. Mehr Yu-Gi-Oh-Stil. Statustext blieb stehen.
-  Farbübergänge aus „Luro“ gefallen.
+  Farbübergänge aus „Luro“ gefallen. Von sechs Yu-Gi-Oh-Ideen (A–F) ist B, Folienglanz auf der Titelkarte, „schon cool“.
+  Der Claude-Standardlook ist ganz tabu.
 
 ## Offen
 
-- Referenzen für starke Yu-Gi-Oh-Designs: `C:\Designs\Yugioh_Referenzen.md`; die besten sollen in einen Design-Skill (Auswahl offen).
+- Referenzen für starke Yu-Gi-Oh-Designs: `C:\Designs\Yugioh_Referenzen.md`; die besten sollen in einen Design-Skill (B, Folienglanz,
+  gefällt; umgesetzte Vorschau folgt, Rest offen).
 - React Bits und Canvas UI liegen als Ideenquelle in `C:\Designs\Bibliotheken` (Web-Code, nicht direkt in Tkinter
   nutzbar; Lizenz MIT mit Commons Clause: Bausteine nicht weiterverkaufen oder weitergeben, auch nicht umgeschrieben).
