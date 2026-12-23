@@ -46,6 +46,12 @@ class TestReplayTracker(unittest.TestCase):
         self.assertEqual(len(tracker.get(2)["gy"][1]), 1)
         self.assertEqual(tracker.get(2)["gy"][1][0]["card"], 201)
 
+    def test_stolen_card_goes_to_its_owners_graveyard_only(self):
+        rows = ([7, 1, rr.GRAVE, 0, 401], [7, 0, 2, 0, 401], [7, 0, rr.MOVING, 0, 401])  # aus Friedhof 1 geklaut, zerstört
+        tracker = ReplayStateTracker([{"cards": [row + [1, 1, 0, 0]]} for row in rows] + [{"cards": []}])
+        piles = [[len(tracker.get(n)["gy"][team]) for team in (0, 1)] for n in (0, 1, 3)]
+        self.assertEqual(piles, [[0, 1], [0, 0], [0, 1]])
+
     def test_banished_and_resurrection(self):
         # Card 1 sent to banished (zone 17)
         # Card 2 sent to GY, then resurrected back to field (zone 2)

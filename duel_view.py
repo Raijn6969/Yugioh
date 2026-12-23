@@ -225,6 +225,7 @@ class ReplayStateTracker:
         ban = {0: [], 1: []}
         gy_uids = {0: set(), 1: set()}
         ban_uids = {0: set(), 1: set()}
+        owners: Dict[int, int] = {}   # uid → Besitzer: Auf den Stapel geht eine Karte immer zu ihm, auch geklaut
         prev_cards: Dict[int, dict] = {}
         last_zones: Dict[int, int] = {}
         last_field_zones: Dict[int, int] = {}
@@ -237,7 +238,7 @@ class ReplayStateTracker:
 
             # 1. Zonen-Updates
             for c in cards:
-                uid, team, zone = c["uid"], c["team"], c["zone"]
+                uid, team, zone = c["uid"], owners.setdefault(c["uid"], c["team"]), c["zone"]
                 if team not in gy:
                     continue
                 if zone != rr.MOVING:
@@ -304,7 +305,7 @@ class ReplayStateTracker:
             for uid, last_c in prev_cards.items():
                 if uid not in current_uids:
                     last_zone = last_c["zone"]
-                    team = last_c["team"]
+                    team = owners[uid]
                     if team in gy:
                         if last_zone in (rr.MOVING, rr.FIELD_ZONE, *rr.SPELL_ZONES,
                                          *rr.MONSTER_ZONES, *rr.EXTRA_MONSTER_ZONES, rr.HAND):
