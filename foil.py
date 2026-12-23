@@ -18,6 +18,7 @@ WORKERS = 2                   # Threads: so sind die Bilder auch in 4K schneller
 START, SPAN = -.4, 1.8        # Weg des Lichts; 0…1 liegt im Bild (links oben … rechts unten)
 LEAN = .6                     # so schräg liegt das Lichtband
 REST = .34                    # Schimmer ohne Licht
+POWER = .6                    # Anteil des Glanzes am Bild; 1 war dem Nutzer zu grell
 SWEEP_MS, FOLLOW_MS, REST_MS = 240, 35, 110
 _STEPS = np.linspace(0, 1, 1024, dtype=np.float32)
 _RAINBOW = np.array([colorsys.hls_to_rgb(i / 256, .54, 1) for i in range(256)], np.float32)
@@ -75,7 +76,8 @@ class Frames:
         out += (np.exp(-((_STEPS - at) / .022) ** 2)[self._place] * (.147 + .273 * light))[..., None]
         for rows, columns, star, where in self._stars:
             out[rows, columns] += star * float(np.exp(-((where - at) / .10) ** 2))
-        return self._finish(Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8)))
+        out = p + (np.clip(out, 0, 1) - p) * POWER
+        return self._finish(Image.fromarray((out * 255).astype(np.uint8)))
 
 
 def _stars(light: np.ndarray, along: np.ndarray, scale: float) -> list:
