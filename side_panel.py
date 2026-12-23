@@ -13,6 +13,7 @@ import card_images
 import side_profiles
 from card_grid import CardGrid
 from card_stats import SideProfile
+from dark_dialog import ask_choice
 from debug_log import dlog_changed
 from rounded_button import RoundedButton, icon_button, shared_body
 from starter_rules import EXTRA_FRAMES
@@ -339,7 +340,13 @@ class SidePanel:
         if problem:
             self.feedback.config(text=problem, fg=WARN)
             return
-        self.db.save_side_profile(SideProfile(self.deck_name, name, dict(self.cards_out), dict(self.cards_in)))
+        profile = SideProfile(self.deck_name, name, dict(self.cards_out), dict(self.cards_in))
+        if any(p.name == name and (p.cards_out, p.cards_in) != (profile.cards_out, profile.cards_in)
+               for p in self.db.side_profiles(self.deck_name)):
+            if not ask_choice(self.master, "Profil ersetzen", f"„{name}“ gibt es schon mit anderen Karten.",
+                              [("Ersetzen", True, "danger"), ("Abbrechen", False, "neutral")]) or self.closed:
+                return
+        self.db.save_side_profile(profile)
         self.clear()
         self.feedback.config(text=f"„{name}“ gespeichert.", fg=GOOD)
         self._show_profiles()

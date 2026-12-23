@@ -261,6 +261,24 @@ class PanelTest(unittest.TestCase):
         self.assertEqual([p.name for p in other._profiles()], ["Zweiter"])
         self.assertEqual(db.side_profiles(None)[0].deck_name, "Deck")
 
+    def test_existing_profile_is_replaced_only_after_asking(self):
+        import side_panel
+        db = make_db()
+        db.save_side_profile(SideProfile("Deck", "Zweiter", {DROLL: 1}, {STORM: 1}))
+        panel = side_panel.SidePanel(self.root, db, "Deck", DECK, {}, {}, on_swap=lambda t, l: None,
+                                     on_close=lambda: None)
+        self.addCleanup(panel.close)
+        panel.cards_out, panel.cards_in = {DROLL: 2}, {STORM: 2}
+        with mock.patch.object(panel, "_problem", return_value=None):
+            with mock.patch.object(side_panel, "ask_choice", return_value=False) as ask:
+                panel.save()
+            self.assertEqual(db.side_profiles("Deck")[0].cards_out, {DROLL: 1})
+            panel.cards_out, panel.cards_in = {DROLL: 2}, {STORM: 2}
+            with mock.patch.object(side_panel, "ask_choice", return_value=True):
+                panel.save()
+        ask.assert_called_once()
+        self.assertEqual(db.side_profiles("Deck")[0].cards_out, {DROLL: 2})
+
     def test_failing_name_lookup_is_logged_and_the_panel_still_opens(self):
         import side_panel
         db = make_db()
