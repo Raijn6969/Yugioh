@@ -1,5 +1,6 @@
 """Winrate-Tracker: Match History aus dem Speicher lesen, Matches speichern, Winrate anzeigen."""
 
+import json
 import os
 import struct
 import tempfile
@@ -142,6 +143,39 @@ class StoreMatchesTest(unittest.TestCase):
         self.assertEqual([(d.deck_name, d.stats.matches) for d in decks], [("Ryzeal / Mitsurugi", 3)])
         self.assertEqual(decks[0].stats.last_played, 300)
         self.assertEqual(self.db.win_stats("Snake-Eye").matches, 0)
+
+
+class RepairMatchesTest(unittest.TestCase):
+    """Artworks, die nur Master Duel kennt: erst gemerkt, nach dem Lernen nachgetragen."""
+
+    def setUp(self):
+        self.db = make_db()
+        self.record = mh.MatchRecord("1", 1000.0, mh.RANKED, mh.WIN, True, 5, 1, MY_MAIN, MY_EXTRA,
+                                     [201, 201, 3000], OPP_EXTRA, "Mein Deck", "history", True)
+
+    def opp(self):
+        return self.db.match_codes(["1"])["1"][1].splitlines().count("2001")
+
+    def test_unknown_cards_are_kept_and_filled_in_later(self):
+        mh.store_matches(self.db, [self.record])
+        self.assertEqual((self.opp(), len(self.db.match_raw())), (2, 1))
+        self.assertEqual(mh.repair_matches(self.db), 0)  # noch nicht gelernt
+        self.db.learn_konami_alias(3000, "2001")
+        self.assertEqual(mh.repair_matches(self.db), 1)
+        self.assertEqual((self.opp(), self.db.match_raw()), (3, []))
+        match, = self.db.matches()
+        self.assertEqual((match.md_deck, match.coin), ("Mein Deck", True))
+        self.assertEqual(mh.repair_matches(self.db), 0)
+
+    def test_old_match_without_raw_ids_is_filled_in_from_its_replay(self):
+        mh.store_matches(self.db, [self.record])
+        self.db.delete_match_raw("1")  # vor dieser Version gespeichert
+        decks = [{"main": MY_MAIN, "extra": MY_EXTRA}, {"main": [201, 201, 3000], "extra": OPP_EXTRA}]
+        with self.db._connect() as con:
+            con.execute("INSERT INTO replays (start, my_id, decks) VALUES (1000, 0, ?)", (json.dumps(decks),))
+        self.db.learn_konami_alias(3000, "2001")
+        self.assertEqual(mh.repair_matches(self.db), 1)
+        self.assertEqual(self.opp(), 3)
 
 
 def add(db, did, played_at, result, opp="", deck="Ryzeal", mode=mh.RANKED, first=None):
@@ -443,6 +477,32 @@ class MatchWatcherTest(unittest.TestCase):
         self.step(menu, DuelHistory={"58": {"1": entry_(91, 500, mh.WIN), "2": entry_(92, 600, mh.LOSS)}})
         self.assertEqual(len(self.db.matches()), 2)  # beim Verlassen übernommen
 
+    def test_unfinished_decks_are_repaired_on_the_first_pass(self):
+        record = mh.MatchRecord("1", 1000.0, mh.RANKED, mh.WIN, True, 5, 1, [], [], [3000], [])
+        mh.store_matches(self.db, [record])
+        self.db.learn_konami_alias(3000, "2001")
+        updated = []
+        self.watcher.on_updated = lambda: updated.append(1)
+        self.step(["HomeViewController"])
+        self.step(["HomeViewController"])
+        self.assertEqual((updated, self.db.match_raw()), ([1], []))
+
+    def test_nothing_is_read_below_the_duel_except_on_the_result_screen(self):
+        menu = ["HomeViewController"]
+        self.step(menu)
+        self.step(menu + ["DuelClient", "DuelMenuViewController"], DuelResult=duel_result(5, mh.WIN))
+        self.assertEqual((self.memory.reads, self.new), ([], []))
+        self.step(menu)  # zurück im Menü: trotzdem erfasst
+        self.assertEqual(len(self.new), 1)
+        self.step(menu + ["DuelClient", mh.RESULT_VIEW], DuelResult=duel_result(6, mh.WIN))
+        self.assertEqual(len(self.new), 2)
+
+    def test_result_found_at_start_gets_no_deck(self):
+        self.db.remember_md_decks(mh.md_decks({"13": {"m": {"ids": MY_MAIN}}}, {"13": {"name": "Heute gewählt"}}))
+        self.step(["HomeViewController"], DuelResult=duel_result(80, mh.WIN))
+        match, = self.db.matches()
+        self.assertEqual((match.deck_name, match.deck_code, match.md_deck), ("", "", ""))
+
     def test_history_is_not_read_when_leaving_into_a_duel(self):
         menu = ["HomeViewController"]
         self.step(menu)
@@ -690,7 +750,7 @@ class MatchWatcherTest(unittest.TestCase):
         self.assertEqual(self.step(["HomeViewController"], DuelResult=duel_result(77, mh.LOSS),
                                    DuelHistory=history), 1)
         match, = self.db.matches()
-        self.assertEqual((match.turns, match.md_deck, match.opp_name), (4, "Ryzeal Mitsu", "Snake-Eye"))
+        self.assertEqual((match.turns, match.md_deck, match.opp_name), (4, "", "Snake-Eye"))  # Start: ohne Deck
 
     def test_nothing_without_memory_mode(self):
         self.watcher.enabled = False

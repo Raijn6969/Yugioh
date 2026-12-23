@@ -196,6 +196,8 @@ def create_tables(con: sqlite3.Connection) -> None:
                        did TEXT PRIMARY KEY, played_at REAL, mode INTEGER, result INTEGER, first INTEGER,
                        turns INTEGER, finish INTEGER, deck_name TEXT, deck_code TEXT, opp_name TEXT, opp_code TEXT,
                        md_deck TEXT, source TEXT, added_at REAL, coin INTEGER)""")
+    # Rohe Konami-IDs ("main|extra") der Matches mit unbekannten Karten: match_history.repair_matches löst sie nach
+    con.execute("CREATE TABLE IF NOT EXISTS match_raw (did TEXT PRIMARY KEY, mine TEXT, opp TEXT)")
     # Ältere Tabelle ergänzen (erste Version ohne MD-Deck und Quelle – alte Einträge stammen aus der Match History;
     # bis V9.0 ohne Münzwurf)
     columns = {row[1] for row in con.execute("PRAGMA table_info(matches)")}
@@ -811,10 +813,11 @@ class CardStatsDB:
             return dict(con.execute(
                 f"SELECT did, source FROM matches WHERE did IN ({','.join('?' * len(dids))})", dids))
 
-    def add_matches(self, rows) -> None:
+    def add_matches(self, rows, raw=()) -> None:
         """
         rows: [(MatchRecord, Deck-Name, Deck-Code, Gegner-Deck-Name, Gegner-Deck-Code)]. Neue Duelle kommen dazu;
         ein Live-Eintrag wird durch denselben Eintrag aus der Match History ersetzt (MD-Deckname und Münzwurf bleiben).
+        raw: [(Duell-ID, eigene Roh-IDs, Roh-IDs des Gegners)]; None = alles aufgelöst, alte Zeile löschen.
         """
         now = time.time()
         with self._connect() as con:
@@ -829,6 +832,34 @@ class CardStatsDB:
                              r.turns, r.finish, name, code, opp_name, opp_code,
                              r.md_deck or (old[0] if old else "") or "", r.source, now,
                              None if coin is None else int(coin)))
+            for did, mine, opp in raw:
+                if mine is None:
+                    con.execute("DELETE FROM match_raw WHERE did = ?", (did,))
+                else:
+                    con.execute("INSERT OR REPLACE INTO match_raw VALUES (?, ?, ?)", (did, mine, opp))
+
+    def match_raw(self) -> List[Tuple[str, str, str]]:
+        """[(Duell-ID, eigene Roh-IDs, Roh-IDs des Gegners)] der Matches mit unbekannten Karten."""
+        with self._connect() as con:
+            return con.execute("SELECT did, mine, opp FROM match_raw").fetchall()
+
+    def delete_match_raw(self, did: str) -> None:
+        with self._connect() as con:
+            con.execute("DELETE FROM match_raw WHERE did = ?", (did,))
+
+    def match_codes(self, dids: Iterable[str]) -> Dict[str, Tuple[str, str]]:
+        """{Duell-ID: (eigener Deck-Code, Deck-Code des Gegners)}"""
+        dids = sorted(dids)
+        with self._connect() as con:
+            rows = con.execute(f"SELECT did, deck_code, opp_code FROM matches "
+                               f"WHERE did IN ({','.join('?' * len(dids))})", dids).fetchall()
+        return {did: (mine or "", opp or "") for did, mine, opp in rows}
+
+    def set_match_deck(self, did: str, side: str, name: str, code: str) -> None:
+        """Name und Code eines Decks nachtragen; side: "deck" (eigenes) oder "opp"."""
+        column = {"deck": "deck", "opp": "opp"}[side]
+        with self._connect() as con:
+            con.execute(f"UPDATE matches SET {column}_name = ?, {column}_code = ? WHERE did = ?", (name, code, did))
 
     def remember_md_decks(self, decks: Iterable[MdDeck]) -> None:
         """Nur geänderte oder neue Decks schreiben (der Wächter ruft das bei jedem Fensterwechsel auf)."""
@@ -940,6 +971,17 @@ class CardStatsDB:
                 continue
             if isinstance(deck, dict) and deck.get("main"):
                 result[did] = {"main": list(deck["main"]), "extra": list(deck.get("extra") or [])}
+        return result
+
+    def replay_match_decks(self) -> Dict[str, list]:
+        """{Duell-ID: [eigenes Deck, Gegner-Deck]} je (Main, Extra) als Konami-IDs, aus den Mitschnitten."""
+        result = {}
+        for _, my_id, decks, did in self._replay_assignment():
+            try:
+                both = json.loads(decks)
+                result[did] = [(list(both[i]["main"]), list(both[i]["extra"])) for i in (my_id, 1 - my_id)]
+            except (TypeError, ValueError, IndexError, KeyError):
+                continue
         return result
 
     def opponent_names(self) -> List[str]:

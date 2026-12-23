@@ -18,11 +18,13 @@ welches Menü vorne ist, und liest Daten ausschließlich auf Menü-Bildschirmen 
     Gelesen alle CHECK_INTERVAL, solange sie offen ist (die Server-Antwort kommt erst nach dem Öffnen), und einmal
     beim Verlassen (nicht, wenn danach ein Duell läuft).
     Ergänzt fehlende Duelle und ersetzt Live-Einträge derselben Duell-ID.
+Solange "DuelClient" offen ist, wird nichts gelesen (außer auf dem Ergebnis-Bildschirm darüber).
 Das eigene Deck wird nach seinen Archetypen benannt wie im Verlauf, dazu der Name in Master Duel.
 """
 
 import threading
 import time
+from collections import Counter
 from typing import Callable, Dict, List, NamedTuple, Optional
 
 from debug_log import clear_changed, dlog, dlog_changed
@@ -179,6 +181,53 @@ def history_reminder(unconfirmed: int) -> str:
     return ""
 
 
+def _describe(db, passcodes: Dict[int, str], main: List[int], extra: List[int], ensure=None):
+    """(Deckname, .ydk-Code) zu Konami-IDs; unbekannte fehlen darin (siehe repair_matches)."""
+    from deck_export import build_ydk  # erst hier: zieht Bildschirm-Module nach
+    main, extra = [passcodes[k] for k in main if k in passcodes], [passcodes[k] for k in extra if k in passcodes]
+    if not main + extra:
+        return "", ""
+    (ensure or db.ensure)(main + extra)
+    return db.deck_name(main + extra), build_ydk(main, extra)
+
+
+def _pack(main: List[int], extra: List[int]) -> str:
+    return f"{','.join(map(str, main))}|{','.join(map(str, extra))}"
+
+
+def _unpack(text: str) -> List[List[int]]:
+    return [[int(k) for k in part.split(",") if k] for part in text.split("|")]
+
+
+def repair_matches(db, ensure: Optional[Callable[[list], object]] = None) -> int:
+    """
+    Decks nachtragen, in denen beim Speichern Karten unbekannt waren (Artworks, die nur Master Duel kennt und die
+    erst später beim Import gelernt werden): aus den gemerkten Roh-IDs, bei älteren Matches aus dem Replay-Mitschnitt.
+    Returns: Anzahl der ergänzten Decks.
+    """
+    raw = {did: [_unpack(mine), _unpack(opp)] for did, mine, opp in db.match_raw()}
+    replays = db.replay_match_decks()
+    codes = db.match_codes({*raw, *replays})
+    passcodes = db.konami_passcodes()
+    repaired = 0
+    for did, old_codes in codes.items():
+        sides = raw.get(did) or replays[did]
+        for side, code, (main, extra) in zip(("deck", "opp"), old_codes, sides):
+            old = Counter(line for line in code.splitlines() if line.isdigit())
+            new = Counter(passcodes[k] for k in main + extra if k in passcodes)
+            # Replay: nur ein vorhandenes Deck vervollständigen, nie durch ein anderes ersetzen
+            if did not in raw and not (old and old <= new):
+                continue
+            if new.total() > old.total():
+                db.set_match_deck(did, side, *_describe(db, passcodes, main, extra, ensure))
+                repaired += 1
+        if did in raw and all(k in passcodes for main, extra in sides for k in main + extra):
+            db.delete_match_raw(did)
+    if repaired:
+        dlog(f"[MATCHES] {repaired} unvollständige(s) Deck(s) ergänzt.")
+    return repaired
+
+
 def store_matches(db, records: List[MatchRecord], ensure: Optional[Callable[[list], object]] = None,
                   updated: Optional[list] = None) -> List[MatchRecord]:
     """
@@ -187,7 +236,6 @@ def store_matches(db, records: List[MatchRecord], ensure: Optional[Callable[[lis
     ensure: Karten nachschlagen (Standard db.ensure); fehlt die Info, werden die Matches trotzdem gespeichert.
     updated: bekommt die Live-Einträge, die durch die Match History ergänzt wurden (nicht in der Rückgabe).
     """
-    from deck_export import build_ydk  # erst hier: zieht Bildschirm-Module nach
     unique: Dict[str, MatchRecord] = {}
     for record in records:  # dasselbe Duell live und aus der Match History → die vollständige Fassung
         if record.did not in unique or record.source == "history":
@@ -200,16 +248,14 @@ def store_matches(db, records: List[MatchRecord], ensure: Optional[Callable[[lis
     if not todo:
         return []
     passcodes = db.konami_passcodes()
-
-    def describe(main: List[int], extra: List[int]):
-        main, extra = [passcodes[k] for k in main if k in passcodes], [passcodes[k] for k in extra if k in passcodes]
-        if not main + extra:
-            return "", ""
-        (ensure or db.ensure)(main + extra)
-        return db.deck_name(main + extra), build_ydk(main, extra)
-
-    rows = [(r, *describe(r.my_main, r.my_extra), *describe(r.opp_main, r.opp_extra)) for r in todo]
-    db.add_matches(rows)
+    rows, raw = [], []
+    for r in todo:
+        rows.append((r, *_describe(db, passcodes, r.my_main, r.my_extra, ensure),
+                     *_describe(db, passcodes, r.opp_main, r.opp_extra, ensure)))
+        complete = all(k in passcodes for k in r.my_main + r.my_extra + r.opp_main + r.opp_extra)
+        raw.append((r.did, None, None) if complete
+                   else (r.did, _pack(r.my_main, r.my_extra), _pack(r.opp_main, r.opp_extra)))
+    db.add_matches(rows, raw)
     if updated is not None:
         updated += [r for r in todo if r.did in known]
     return [r for r in todo if r.did not in known]
@@ -304,7 +350,7 @@ class MatchWatcher:
         if changed and EDITOR_VIEW in views:  # Name der Ansicht über dem Editor (blendet das Overlay aus)
             dlog(f"[MATCHES] Fenster im Editor: {' > '.join(views)}")
         card_view = False
-        if top == EDITOR_VIEW:
+        if top == EDITOR_VIEW and DUEL_VIEWS[0] not in views:
             try:
                 card_view = memory.card_view_open()
                 clear_changed("card-view")
@@ -313,7 +359,7 @@ class MatchWatcher:
         if card_view != self._card_view:
             dlog(f"[MATCHES] Kartenansicht {'offen' if card_view else 'zu'}")
         self._card_view = card_view
-        if not top or top in DUEL_VIEWS:
+        if not top or (DUEL_VIEWS[0] in views and top != RESULT_VIEW):
             return 0  # im Duell bzw. Ladebildschirm: nichts lesen
         if top == COIN_TOSS_VIEW:
             toss = coin_toss(memory.client_work("Duel"))
@@ -333,6 +379,7 @@ class MatchWatcher:
         db = self.get_db()
         if db is None:
             return 0
+        first_pass = not self._started
         if changed or not self._started:
             decks = md_decks(memory.client_work("DeckList"), memory.client_work("Deck", "list"))
             if decks:
@@ -340,7 +387,8 @@ class MatchWatcher:
         records = []
         saved = self._pending, self._pending_deck  # _live_record verbraucht sie – bei einem Fehler zurücklegen
         if top == RESULT_VIEW or changed or not self._started:
-            record = self._live_record(memory, db)
+            # Beim Start liegt evtl. noch ein altes Ergebnis vor: welches Deck das war, ist nicht bekannt
+            record = self._live_record(memory, db, first_pass and top != RESULT_VIEW and self._pending is None)
             if record is not None:
                 records.append(record)
         if not self._started or top == HISTORY_VIEW or was_history:
@@ -352,11 +400,18 @@ class MatchWatcher:
         except Exception:  # z.B. Datenbank gesperrt: im nächsten Durchgang mit derselben Münzwurf-Info nochmal
             self._pending, self._pending_deck = saved
             raise
+        repaired = 0
+        if first_pass or new or updated:
+            try:
+                repaired = repair_matches(db, lambda ids: self._ensure(db, ids))
+            except Exception as e:  # Zusatz: die neuen Matches sind schon gespeichert
+                dlog(f"[MATCHES] Decks nicht ergänzt: {e}")
+        if updated:
+            dlog(f"[MATCHES] {len(updated)} Match(es) aus der Match History ergänzt.")
         if new:
             dlog(f"[MATCHES] {len(new)} neue(s) Match(es) erfasst.")
             self.on_new(new)  # aktualisiert die Ansichten ohnehin
-        elif updated and self.on_updated:
-            dlog(f"[MATCHES] {len(updated)} Match(es) aus der Match History ergänzt.")
+        elif (updated or repaired) and self.on_updated:
             self.on_updated()
         return len(new)
 
@@ -371,7 +426,7 @@ class MatchWatcher:
             self._offline_until = self.clock() + OFFLINE_PAUSE
             dlog(f"[MATCHES] Karten nicht nachgeschlagen ({e}) – {OFFLINE_PAUSE / 60:.0f} Min. kein neuer Versuch.")
 
-    def _live_record(self, memory, db) -> Optional[MatchRecord]:
+    def _live_record(self, memory, db, deck_unknown: bool = False) -> Optional[MatchRecord]:
         result = memory.client_work("DuelResult")
         did = ((result or {}).get("replayButton") or {}).get("did") if isinstance(result, dict) else None
         if did is None or str(did) in db.match_sources([str(did)]):
@@ -394,4 +449,4 @@ class MatchWatcher:
         if toss.main:  # Karten aus den Duell-Einstellungen: auch ohne Blick in die Deck-Auswahl bekannt
             from card_stats import MdDeck
             deck = MdDeck(str(deck_id or ""), deck.name if deck else "", toss.main, toss.extra or [])
-        return live_record(result, deck, toss.first, self.clock(), toss.coin)
+        return live_record(result, None if deck_unknown else deck, toss.first, self.clock(), toss.coin)
