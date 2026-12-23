@@ -1374,7 +1374,7 @@ class DarkMenuTest(unittest.TestCase):
         for pady in (3, 8):
             menu = DarkMenu(self.root, row_pady=pady)
             menu.add_label("Titel")
-            menu.add_separator()
+            menu.add_gap()
             menu.add_command(label="Neustart", command=lambda: clicked.append(True))
             menu.popup_at(500, 500)
             self.root.update()

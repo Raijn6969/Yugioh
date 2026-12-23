@@ -3,7 +3,7 @@ Dunkles Auswahlmenü mit abgerundetem Rahmen (statt des nativen Windows-Menüs, 
 Gleiche Schnittstelle wie tk.Menu für das, was das Overlay braucht: add_command, add_radiobutton,
 add_checkbutton, invoke(index). RoundedButton(menu=…) klappt es über dem Button auf, popup_at(x, y) mit der
 unteren rechten Ecke an einem Punkt (Tray-Menü). Zusätzlich: add_label (Kopfzeile, optional mit Version rechts),
-add_separator/add_gap, Symbole (Segoe MDL2 Assets) und Mini-Schalter rechts für Checkbuttons. Einträge mit tint oder
+add_gap, Symbole (Segoe MDL2 Assets) und Mini-Schalter rechts für Checkbuttons. Einträge mit tint oder
 primary sind einzelne umrandete Knöpfe mit farbigem Symbolfeld.
 """
 
@@ -17,7 +17,7 @@ import motion
 import win_api
 from rounded_button import render_body
 from ui_parts import HOVER, IDLE, PRESSED, Toggle, clickable, toggle_size
-from window_style import (BG, EDGE, GOOD, HIGHLIGHT, LINE, MUTED, PANEL, ROLES, SIZE_HEAD, SIZE_SMALL, SIZE_TEXT,
+from window_style import (BG, EDGE, GOOD, HIGHLIGHT, MUTED, PANEL, ROLES, SIZE_HEAD, SIZE_SMALL, SIZE_TEXT,
                           SIZE_TITLE, TEXT, ClickOutside, apply_frame, font as window_font, icon_font, no_activate,
                           set_alpha, slide_in)
 
@@ -67,12 +67,9 @@ class DarkMenu:
         """Nicht klickbare Kopf- oder Hinweiszeile (optional mit Text rechts, z. B. Versionsnummer)."""
         self.items.append({"label": label, "command": None, "disabled": True, "badge": badge})
 
-    def add_separator(self):
-        self.items.append({"separator": True})
-
     def add_gap(self):
         """Abstand ohne Linie (zwischen Knöpfen)."""
-        self.items.append({"separator": True, "gap": True})
+        self.items.append({"separator": True})
 
     def add_radiobutton(self, label: str, value, variable: tk.Variable, command: Optional[Callable] = None,
                         icon: str = ""):
@@ -162,10 +159,8 @@ class DarkMenu:
                     need += toggle_size(s)[0] + int(10 * s)
             width = max(width, need)
         for index, item in enumerate(self.items):
-            if item.get("gap"):
+            if item.get("separator"):
                 tk.Frame(body, height=int(8 * s), bg=BG).pack()
-            elif item.get("separator"):
-                tk.Frame(body, height=1, bg=LINE).pack(fill=tk.X, padx=int(5 * s), pady=int(5 * s))
             elif item.get("disabled"):
                 self._add_head(body, item, text_font, head_font, badge_font, width, pad_x // 2 if buttons else pad_x)
             else:

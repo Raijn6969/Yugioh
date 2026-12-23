@@ -1,3 +1,4 @@
 # Zusätzlich zum Bauen der .exe (PyInstaller) – Laufzeit-Pakete kommen aus requirements.txt
 -r requirements.txt
 pyinstaller==6.20.0
+pyflakes==4.1.0

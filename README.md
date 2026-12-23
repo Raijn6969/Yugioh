@@ -38,15 +38,18 @@ The program has built-in safeguards:
   reader misread one letter), it still gets recognized.
 
 ### 5. Works on Any PC and Any Screen Size
-**First-time setup:** A simple wizard pops up and asks you to point at 5
-things on your Master Duel screen (the search bar, the first card slot,
-the trash icon, etc.). One-time, two minutes. After that, the program
-knows where everything is — no matter your screen resolution.
+**First-time setup:** On the first import the program calibrates itself by reading the
+deck editor on screen, then starts the import. Only if that fails, a short wizard asks you to
+point at 5 things on your Master Duel screen (the search bar, the first card slot, the trash
+icon, etc.; the card count of the Main Deck is an optional sixth). If clicks miss later,
+redo it under Deck → **Optionen** → Kalibrierung (automatic or by hand).
 
-**Slow PC?** In the config file `md_config.json`, change `"SPEED_PROFILE"`
-to `"slow"`. This gives Master Duel more time to load between actions, so
-the program won't click ahead too fast. Options are `"fast"`, `"normal"`,
-or `"slow"`.
+**Slow PC?** With text recognition, set **Tempo** under Deck → **Optionen** to "Langsam".
+This gives Master Duel more time to load between actions, so the program won't click ahead
+too fast.
+
+**Colors:** Deck → **Optionen** → Programm → **Farben** offers "Standard", "Plasma-Pink"
+and "Glut". A new palette applies after a restart (there's a button for it).
 
 **Where your data lives:** settings, the card database and logs are stored next to
 the program. If that folder is read-only (for example under `C:\Program Files`),
@@ -182,6 +185,9 @@ question only offers the release page. If an import is running, the question wai
 it is done. No internet or any error: nothing happens except a line in the log; a failed
 update changes nothing and keeps the old version running.
 
+After an update, a window "Das ist neu" lists the changes once (not over the game or
+during an import).
+
 ### 13. Bug Report
 Something doesn't work? Right-click the tray icon → **Fehlerbericht erstellen**. The
 importer saves a ZIP file in your Downloads folder (`MD-Importer_Fehlerbericht_<date>_<time>.zip`,
@@ -229,3 +235,12 @@ your first 5 cards (shown as small card images). Click a combo for the whole lin
 the steps as rows of card images with the action under each card, their branches, the end board
 and the hand traps it plays through. The data
 is saved locally and refreshed every few days, or on demand with "Aktualisieren".
+
+## Building from a fresh clone
+1. Python 3.14, then `python -m venv .venv` and
+   `.venv\Scripts\python.exe -m pip install -r requirements-dev.txt`.
+2. Put Tesseract in a folder `Tesseract-OCR` next to `Overlay.py` (not in the repository):
+   the Windows build by UB Mannheim, version 5.5.0.20241111, with `tessdata\eng.traineddata`
+   (and `deu.traineddata` for German clients).
+3. `.venv\Scripts\python.exe -m PyInstaller MD_Importer.spec --noconfirm`. The first build
+   needs internet: it downloads the card database from YGOPRODeck.

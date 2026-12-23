@@ -83,14 +83,7 @@ SIZE_TITLE = 12
 SIZE_HEAD = 14         # Titel der Ansicht
 SIZE_NUM = 20          # Kennzahl
 SIZE_HUGE = 44         # die eine große Zahl (Winrate)
-RADIUS_SMALL, RADIUS, RADIUS_BIG = 2, 4, 6   # Karten/Balken, Knöpfe/Zeilen, Flächen
-
-
-def frame_color(frame: Optional[str]) -> str:
-    """Rahmenfarbe einer Karte aus CardInfo.frame (z.B. "fusion_pendulum" → Fusion, "effect_pendulum" → Monster)."""
-    frame = (frame or "").lower()
-    return next((color for key, color in FRAME_COLORS.items() if key != "monster" and frame.startswith(key)),
-                FRAME_COLORS["monster"])
+RADIUS, RADIUS_BIG = 4, 6   # Knöpfe/Zeilen, Flächen
 
 
 def font(size: int, scale: float = 1.0, bold: bool = False) -> tuple:
