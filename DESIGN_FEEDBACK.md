@@ -95,6 +95,6 @@ Stand: 23.12.2026
 
 ## Offen
 
-- Referenzen für starke Yu-Gi-Oh-Designs sind gesucht; die besten sollen in einen Design-Skill.
-- React Bits und Canvas UI liegen als Ideenquelle in `C:\Users\Raijn\design-referenzen` (Web-Code, nicht direkt in Tkinter
+- Referenzen für starke Yu-Gi-Oh-Designs: `C:\Designs\Yugioh_Referenzen.md`; die besten sollen in einen Design-Skill (Auswahl offen).
+- React Bits und Canvas UI liegen als Ideenquelle in `C:\Designs\Bibliotheken` (Web-Code, nicht direkt in Tkinter
   nutzbar; Lizenz MIT mit Commons Clause: Bausteine nicht weiterverkaufen oder weitergeben, auch nicht umgeschrieben).
