@@ -17,6 +17,7 @@ from PIL import Image, ImageTk
 
 import artwork
 import card_images
+import foil
 import glow
 import md_layout
 import motion
@@ -100,7 +101,7 @@ class DeckRow(tk.Canvas):
     Bilder gedämpft, unter der Maus und gewählt voll; gewählt klappt die Zeile auf und nimmt die Deckfarbe an."""
 
     def __init__(self, master: tk.Misc, scale: float, title: str, text: str, warn: str, rate: str, matches: int,
-                 few: bool, command: Callable[[], None]):
+                 few: bool, command: Callable[[], None], painter: artwork.Painter):
         self.s, self.title, self.rate, self.matches, self.few = scale, title, rate, matches, few
         self.text, self.warn = text, warn
         super().__init__(master, bg=BG, highlightthickness=0, bd=0, height=int(ROW * scale), cursor="hand2")
@@ -113,18 +114,52 @@ class DeckRow(tk.Canvas):
         self._width = 0
         self._shown_glow = None
         self._ground = self._band = self._glow_tween = self._open_tween = None
+        self.painter = painter
+        self.shine: Optional[foil.Shine] = None   # Folienglanz der gewählten Zeile
         self.buttons: List[tk.Widget] = []
         self._rate_items: List[tuple] = []
         self.bind("<Configure>", self._on_configure)
         clickable(self, command, self._show_state)
+        self.bind("<Motion>", self._on_motion, add="+")
+        self.bind("<Leave>", lambda e: self.shine and self.shine.rest(), add="+")
+        self.bind("<Destroy>", lambda e: self.shine and self.shine.stop(), add="+")
 
     def set_picture(self, result: tuple) -> None:
         """(volle, ruhige Streifen, Deckfarben) vom Painter."""
         if self.winfo_exists():
+            self._drop_shine()
             self.full, self.calm, self.colors = result
             self._shown_glow = None
             if self._width:  # sonst zeichnet gleich _on_configure
                 self.draw()
+            self._want_shine()
+
+    # ── Folienglanz ──
+    def _want_shine(self) -> None:
+        full, scale = self.full, self.s
+        if not self.selected or self.shine is not None or full is None or full.getbbox() is None:
+            return
+        alpha = full.getchannel("A")
+
+        def finish(shiny: Image.Image) -> Image.Image:
+            shiny.putalpha(alpha)
+            return shiny
+
+        def deliver(pictures: list) -> None:
+            if self.winfo_exists() and self.selected and self.shine is None and self.full is full:
+                self.shine = foil.Shine(self, full, pictures, lambda picture: self._paint_band())
+                self._paint_band()
+        self.painter.want(None, (), lambda: foil.frames(full, scale, finish), deliver)
+
+    def _drop_shine(self) -> None:
+        if self.shine is not None:
+            self.shine.stop()
+            self.shine = None
+
+    def _on_motion(self, event) -> None:
+        if self.shine is not None and self.selected:
+            left, top = self.coords("band")
+            self.shine.follow(event.x - round(left) + self.full.width, event.y - round(top))
 
     # ── Zustand ──
     def _show_state(self, state: int) -> None:
@@ -142,6 +177,8 @@ class DeckRow(tk.Canvas):
 
         def step(q: float) -> None:
             self._glow = start + (end - start) * q
+            if q >= 1 and not self.selected:
+                self._drop_shine()
             self._paint_band()
         self._glow_tween = motion.tween(self, motion.STANDARD, step)
 
@@ -157,6 +194,7 @@ class DeckRow(tk.Canvas):
             self.buttons = []
         if on and self._width:
             self.draw()
+        self._want_shine()
 
         def step(q: float) -> None:
             self._open = start + (end - start) * q
@@ -184,11 +222,12 @@ class DeckRow(tk.Canvas):
         glow = round(self._glow * 5) / 5
         if self.full is None or not self._width:
             return
-        if (glow, self._pressed) == self._shown_glow:  # das Bild steht schon (jedes neue kostet 2 ms)
+        full = self.shine.image if self.shine is not None else self.full
+        if (glow, self._pressed, id(full)) == self._shown_glow:  # das Bild steht schon (jedes neue kostet 2 ms)
             self.itemconfigure("band", image=self._band)
             return
-        self._shown_glow = glow, self._pressed
-        picture = self.full if glow == 1 else self.calm if glow == 0 else Image.blend(self.calm, self.full, glow)
+        self._shown_glow, self._shown = (glow, self._pressed, id(full)), full  # _shown hält die id gültig
+        picture = full if glow == 1 else self.calm if glow == 0 else Image.blend(self.calm, full, glow)
         if self._pressed:
             light = Image.new("RGBA", picture.size, "#ffffff")
             light.putalpha(picture.getchannel("A"))  # die Ränder bleiben durchsichtig
@@ -408,7 +447,7 @@ class HistoryPanel:
         few = 0 < matches < FEW_MATCHES
         row = DeckRow(self.inner, self.s, entry.name, details, "mit Lücken" if entry.result != "ok" else "",
                       f"{stats.wins / matches * 100:.0f} %" if matches else "", matches, few,
-                      command=lambda: self._select(entry.id))
+                      command=lambda: self._select(entry.id), painter=self.painter)
         add_tip(row, f"Erst {matches} von {FEW_MATCHES} Matches: nur eine grobe Richtung" if few else
                 f"{entry.main} Main, {entry.extra} Extra" + (f", {matches} Matches" if matches else ""), self.s)
         row.pack(fill=tk.X)

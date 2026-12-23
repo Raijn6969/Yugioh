@@ -16,7 +16,8 @@ SEEN_KEY = "SEEN_VERSION"  # Einstellung: zuletzt gestartete Version
 VERSION = "9.8"
 NEWS = (
     ("Neu", "Dein Deck prägt das Fenster",
-     "Kopf, Verlauf und Leiste zeigen die Karten und die Farbe deines Decks."),
+     "Kopf, Verlauf und Leiste zeigen die Karten und die Farbe deines Decks. Das gewählte Deck glänzt wie eine "
+     "Secret Rare."),
     ("Neu", "Winrate mit Bildern",
      "Letzte Ergebnisse als Bildstreifen, Gegner-Decks mit Bild und farbigen Feldern."),
     ("Neu", "Import zeigt den Fortschritt im Bild",

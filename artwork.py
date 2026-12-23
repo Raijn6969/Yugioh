@@ -17,6 +17,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps, ImageTk
 
 import card_images
+import foil
 import glow
 import motion
 from debug_log import dlog
@@ -162,6 +163,7 @@ class Look(NamedTuple):
     shade: int = 0                        # so weit läuft das Bild unten in den Hintergrund aus
     ground: Optional[Tuple[str, str]] = None  # eigener Verlauf statt der Deckfarbe
     vertical: bool = True
+    foil: bool = False                    # Folienglanz auf den Bildern (das gewählte Deck)
 
 
 def paint(look: Look, width: int, scale: float, folder: str = card_images.FOLDER) -> tuple:
@@ -187,6 +189,24 @@ def paint(look: Look, width: int, scale: float, folder: str = card_images.FOLDER
     return image, colors, edge
 
 
+def foil_frames(image: Image.Image, look: Look, scale: float,
+                folder: str = card_images.FOLDER) -> Optional[Tuple[int, Image.Image, List[Image.Image]]]:
+    """Folienglanz zum Ergebnis von paint(): (linke Kante, Ausschnitt ohne Glanz, Lichtstände), None ohne Bilder."""
+    (width, height), band = image.size, min(image.width, int(look.band * scale))
+    mask = strips(look.codes, (band, height), int(look.strip * scale), 24 * scale, look.fade, folder).getchannel("A")
+    if look.shade:
+        shade = min(height, int(look.shade * scale))
+        line = _ramp(shade, 0, shade).rotate(270, expand=True).resize((band, shade))
+        mask.paste(0, (0, height - shade), line)
+    box = mask.getbbox()
+    if box is None:
+        return None
+    left = width - band + box[0]
+    mask = mask.crop((box[0], 0, band, height))
+    plain = image.crop((left, 0, width, height))
+    return left, plain, foil.frames(plain, scale, lambda shiny: Image.composite(shiny, plain, mask))
+
+
 # ── Hintergrund-Rechner ──
 def _work(jobs: "queue.Queue", out: "queue.Queue", folder: str, loads: bool) -> None:
     """Thread des Painter (kein Verweis auf Fenster): erst alles mit vorhandenen Karten, dann fehlende laden."""
@@ -200,7 +220,8 @@ def _work(jobs: "queue.Queue", out: "queue.Queue", folder: str, loads: bool) -> 
             dlog(f"[ARTWORK] {type(e).__name__}: {e}")
             return
         if all(os.path.exists(card_images.image_path(c, folder)) for c in codes):
-            _remember(_done, key, result)
+            if key is not None:
+                _remember(_done, key, result)
         else:
             late.append(job)
         out.put((deliver, result))
@@ -232,10 +253,11 @@ class Painter:
         self._job = None
         self._start = None
 
-    def want(self, key: tuple, codes: Sequence[str], make: Callable[[], object],
+    def want(self, key: Optional[tuple], codes: Sequence[str], make: Callable[[], object],
              deliver: Callable[[object], None], later: bool = False) -> None:
-        """later: nicht dringend (außerhalb des Fensters) – auch ein fertiges Bild kommt erst nach und nach."""
-        key = (self.folder, *key)
+        """later: nicht dringend (außerhalb des Fensters) – auch ein fertiges Bild kommt erst nach und nach.
+        key None: nicht aufheben (große Ergebnisse)."""
+        key = key and (self.folder, *key)
         if key in _done:
             if later:
                 self._out.put((deliver, _done[key]))
@@ -384,6 +406,10 @@ class Banner(tk.Canvas):
         self.s, self.top, self.on_colors, self.folder = scale, int(top * scale), on_colors, folder
         self.look: Optional[Look] = None
         self.twin: Optional[Banner] = None
+        self.lead: Optional[Banner] = None          # wessen twin diese Fläche ist
+        self.shine: Optional[foil.Shine] = None     # Folienglanz (beim twin führt ihn der lead)
+        self._shine_left = 0
+        self._shine_photo = self._shine_job = None
         self.colors = NEUTRAL
         self.picture: Optional[Image.Image] = None  # der gezeigte Ausschnitt
         self.edge = width or 10 ** 6                # ab hier liegen Kartenbilder unter dem Text
@@ -392,13 +418,16 @@ class Banner(tk.Canvas):
         self._photo = self._wipe = None
         self._width = width
         self._item = self.create_image(0, 0, anchor="nw")
+        self._shine_item = self.create_image(0, 0, anchor="nw", state=tk.HIDDEN)
         self.painter = Painter(self, folder, loads)
         self.bind("<Configure>", self._on_configure, add="+")
-        self.bind("<Destroy>", lambda e: self.painter.close(), add="+")
+        self.bind("<Destroy>", lambda e: (self._stop_shine(), self.painter.close()), add="+")
+        self.bind("<Motion>", self._on_motion, add="+")
+        self.bind("<Leave>", self._on_leave, add="+")
 
     def join(self, head: "Banner") -> None:
         """Den Kopf darüber ab jetzt mitführen."""
-        self.twin = head
+        self.twin, head.lead = head, self
         if self.look is not None:
             head.show(self.look)
 
@@ -435,14 +464,77 @@ class Banner(tk.Canvas):
             full = Image.new("RGB", (image.width, self.top + height), BG)
             full.paste(image)
             image = full
+        self._stop_shine()
         self._change(image.crop((0, self.top, image.width, self.top + height)), animate)
         if self.on_colors is not None:
             self.on_colors(self.colors)
+        lead = self._leading()
+        if lead is None:
+            if look.foil and look.codes:  # erst wischt das Bild herein, dann läuft das Licht darüber
+                self._shine_job = self.after(WIPE_MS if animate else 0, lambda: self._want_shine(look, result[0]))
+        elif lead.shine is not None and lead.look == look:
+            self._show_shine(lead._shine_left, lead.shine.image)
+
+    # ── Folienglanz ──
+    def _leading(self) -> Optional["Banner"]:
+        """Die Ansicht, deren Bild diese Fläche gerade mitzeigt."""
+        lead = self.lead
+        return lead if lead is not None and lead.winfo_exists() and lead.twin is self else None
+
+    def _want_shine(self, look: Look, image: Image.Image) -> None:
+        self._shine_job, scale, folder = None, self.s, self.folder
+
+        def deliver(result: Optional[tuple]) -> None:
+            if result is None or look != self.look or image.width != self._width or self._leading() is not None:
+                return
+            self._stop_shine()
+            self._shine_left, plain, pictures = result
+            self.shine = foil.Shine(self, plain, pictures, self._light)
+        self.painter.want(None, (), lambda: foil_frames(image, look, scale, folder), deliver)
+
+    def _light(self, picture: Image.Image) -> None:
+        self._show_shine(self._shine_left, picture)
+        if self.twin is not None and self.twin.winfo_exists() and self.twin.look == self.look:
+            self.twin._show_shine(self._shine_left, picture)
+
+    def _show_shine(self, left: int, picture: Image.Image) -> None:
+        part = picture.crop((0, self.top, picture.width, min(picture.height, self.top + int(self.cget("height")))))
+        if self._shine_photo is None or (self._shine_photo.width(), self._shine_photo.height()) != part.size:
+            self._shine_photo = ImageTk.PhotoImage(part, master=self)
+        else:
+            self._shine_photo.paste(part)
+        self.itemconfigure(self._shine_item, image=self._shine_photo, state=tk.NORMAL)
+        self.coords(self._shine_item, left, 0)
+
+    def _stop_shine(self) -> None:
+        if self._shine_job is not None:
+            self.after_cancel(self._shine_job)
+            self._shine_job = None
+        if self.shine is not None:
+            self.shine.stop()
+            self.shine = None
+
+    def _on_motion(self, event) -> None:
+        owner = self._leading() or self
+        if owner.shine is not None:
+            owner.shine.follow(event.x - owner._shine_left, event.y + self.top)
+
+    def _on_leave(self, _event) -> None:
+        owner = self._leading() or self
+        if owner.shine is not None:
+            owner.shine.rest()
 
     def _change(self, new: Image.Image, animate: bool) -> None:
         """Das neue Bild wischt schräg von rechts herein."""
         old = self.picture if self.picture is not None and self.picture.size == new.size else Image.new(
             "RGB", new.size, BG)
+        if self.itemcget(self._shine_item, "state") != tk.HIDDEN:  # der Glanz wischt mit dem alten Bild hinaus
+            if old is self.picture:
+                old = old.copy()
+                old.paste(ImageTk.getimage(self._shine_photo).convert("RGB"),
+                          tuple(int(v) for v in self.coords(self._shine_item)))
+                self._photo.paste(old)
+            self.itemconfigure(self._shine_item, state=tk.HIDDEN)
         self.picture = new
         if self._photo is None or (self._photo.width(), self._photo.height()) != new.size:
             self._photo = ImageTk.PhotoImage(old, master=self)

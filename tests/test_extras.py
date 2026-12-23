@@ -997,6 +997,22 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertFalse(self.panel.offline)
         self.assertIsNotNone(self.panel.watcher)
 
+    def test_history_only_the_selected_deck_shines(self):
+        for i in range(2):
+            self.db.add_history(f"#main\n{i + 1}\n", [str(i + 1)], now=i + 1)
+        self.open("Verlauf")
+        history = self.panel.history
+        first, second = history.rows[:2]
+        self.pump(0.4)  # der Painter ist fertig (hier ohne Kartenbilder)
+        for row in (first, second):
+            row.set_picture((Image.new("RGBA", (300, 114), "#a04020"), Image.new("RGBA", (300, 114), "#502010"),
+                             ("#ffffff", "#000000")))
+        self.pump(0.5)
+        self.assertEqual([row.shine is not None for row in (first, second)], [True, False])
+        history._select(history.entries[1].id)
+        self.pump(0.6)
+        self.assertEqual([row.shine is not None for row in (first, second)], [False, True])
+
     def test_history_buttons_act_on_selected_deck_and_search_clears_selection(self):
         copied, ids = [], []
         self.panel.on_copy_code = copied.append

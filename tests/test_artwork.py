@@ -10,6 +10,7 @@ from unittest import mock
 from PIL import Image
 
 import artwork
+import foil
 import motion
 from status_bar import StatusBar
 from window_style import GOOD, TEXT, WARN
@@ -67,6 +68,35 @@ class ArtworkTest(unittest.TestCase):
         load.assert_called_once()
         painter.want(("t", "7"), ["7"], self.fail, results.append)  # fertig: sofort und ohne neu zu rechnen
         self.assertEqual(len(results), 3)
+
+    def test_foil_rests_at_both_ends_and_shines_in_between(self):
+        noise = Image.effect_noise((60, 40), 60).convert("RGB")
+        pictures = foil.frames(noise, 1.0, lambda p: p)
+        self.assertEqual((len(pictures), pictures[0].size), (foil.COUNT, (60, 40)))
+        self.assertIs(pictures[0], pictures[-1])
+        self.assertNotEqual(pictures[0].tobytes(), pictures[foil.COUNT // 2].tobytes())
+        foil.frames(Image.new("RGB", (30, 20), (9, 9, 9)), 1.0, lambda p: p)  # ohne helle Stelle: keine Sterne, kein Fehler
+
+    def test_selected_deck_shines_in_view_and_head(self):
+        root = self.tk_root()
+        root.geometry("400x130")
+        head, view = (artwork.Banner(root, 1.0, h, top=t, width=400, folder=self.folder, loads=False)
+                      for h, t in ((43, 0), (80, 43)))
+        head.pack(fill=tk.X)
+        view.pack(fill=tk.X)
+        view.show(artwork.Look(("1", "2"), 123, foil=True))
+        view.join(head)
+        self.assertTrue(self.pump(root, lambda: view.shine is not None))
+        self.assertTrue(self.pump(root, lambda: view.shine.at == 1))
+        self.assertIsNone(head.shine)                                         # nur einer rechnet und führt das Licht
+        self.assertEqual(head.itemcget(head._shine_item, "state"), "normal")
+        head.event_generate("<Motion>", x=350, y=20)
+        self.assertTrue(self.pump(root, lambda: .3 < view.shine.at < .9) or not motion.enabled())
+        head.event_generate("<Leave>")
+        self.assertTrue(self.pump(root, lambda: view.shine.at in (0, 1)))
+        view.show(artwork.Look(("3",), 123))                                  # ohne foil: der Glanz geht mit dem alten Bild
+        self.assertTrue(self.pump(root, lambda: view.shine is None))
+        self.assertEqual(view.itemcget(view._shine_item, "state"), "hidden")
 
     def test_bar_picture_gets_its_color_with_the_import(self):
         root = self.tk_root()

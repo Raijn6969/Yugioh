@@ -103,7 +103,7 @@ class WinHead(artwork.Banner):
         self.bind("<Configure>", lambda e: self._draw_bar(), add="+")
 
     def picture_look(self, codes: Sequence[str]) -> None:
-        self.show(artwork.Look(tuple(codes), 176, strip=101, fade=(.42, .66), shade=62))
+        self.show(artwork.Look(tuple(codes), 176, strip=101, fade=(.42, .66), shade=62, foil=True))
 
     def set(self, stats: WinStats, summary: str, line: str = "", note: str = "") -> None:
         """line/note: statt Siegen und Niederlagen (kein Match im gewählten Zeitraum)."""

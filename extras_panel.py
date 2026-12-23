@@ -729,9 +729,9 @@ class ExtrasPanel:
 
     def _show_art(self) -> None:
         """Titelkarten des Decks in den Kopf und über die Kartenwand."""
-        self.deck_banner.show(artwork.Look(self._covers, DECK_HEAD, shade=62))
+        self.deck_banner.show(artwork.Look(self._covers, DECK_HEAD, shade=62, foil=True))
         if self._shown is not None and not hasattr(self._shown, "banner"):
-            self.head.show(artwork.Look(self._covers, HEAD))
+            self.head.show(artwork.Look(self._covers, HEAD, foil=True))
 
     def _show_header(self, name: Optional[str]) -> None:
         """Titel, Text daneben und Knöpfe der offenen Ansicht."""

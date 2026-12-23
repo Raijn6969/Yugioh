@@ -37,6 +37,8 @@ Stand: 23.12.2026
 
 ### Yu-Gi-Oh-Stil
 - Erwünscht, aber dezent: Symbole auf kleinen Karten in den Farben der Kartenarten (Entwurf Y1).
+- Folienglanz wie auf einer Secret Rare auf den Bildern des gerade gewählten Decks, immer und nur dort: gewählte Zeile im
+  Verlauf und Kopf jeder Ansicht. Das Licht läuft einmal durch, folgt der Maus und ruht sonst.
 - Nicht gewählt: Schalter als umklappende Karte (Y2), Duellfeld mit Beschwörungskreis (Y3).
 
 ### Text und Zahlen
@@ -77,6 +79,7 @@ Stand: 23.12.2026
 | 23.12.2026 | Y1: Symbole auf kleinen Karten | Y2, Y3 |
 | 23.12.2026 | Grüne Meldungen verschwinden nach 10 Sekunden | „Diagnose kopieren“ entfernt |
 | 23.12.2026 | G2 als „Plasma-Pink“, G3 als „Glut“, beide wählbar | G1 |
+| 23.12.2026 | Folienglanz (Idee B) immer für das gewählte Deck | nur für das beste Deck ab 10 Matches |
 
 ## Verlauf der Rückmeldungen
 
@@ -96,11 +99,11 @@ Stand: 23.12.2026
 - **23.12.2026** Zahlen im Verlauf nicht selbsterklärend. Klick auf „Side“ hakte. Tray: Menü offen lassen, Schalter
   animieren, Knöpfe klarer trennen, nur Symbole, keine so starken Farben. Mehr Yu-Gi-Oh-Stil. Statustext blieb stehen.
   Farbübergänge aus „Luro“ gefallen. Von sechs Yu-Gi-Oh-Ideen (A–F) ist B, Folienglanz auf der Titelkarte, „schon cool“.
-  Der Claude-Standardlook ist ganz tabu.
+  Der Claude-Standardlook ist ganz tabu. Glanz „für das jeweils ausgewählte Deck immer“.
 
 ## Offen
 
 - Referenzen für starke Yu-Gi-Oh-Designs: `C:\Designs\Yugioh_Referenzen.md`; die besten sollen in einen Design-Skill (B, Folienglanz,
-  gefällt; umgesetzte Vorschau folgt, Rest offen).
+  ist eingebaut; Auswahl aus A und C–F offen).
 - React Bits und Canvas UI liegen als Ideenquelle in `C:\Designs\Bibliotheken` (Web-Code, nicht direkt in Tkinter
   nutzbar; Lizenz MIT mit Commons Clause: Bausteine nicht weiterverkaufen oder weitergeben, auch nicht umgeschrieben).
