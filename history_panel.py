@@ -235,7 +235,7 @@ class DeckRow(tk.Canvas):
             return
         s = self.s
         measure = shared_font(self, strong).measure, shared_font(self, small).measure
-        text, count = self.rate, str(self.matches)
+        text, count = self.rate, f"Winrate, {self.matches} Match{'es' if self.matches != 1 else ''}"
         w, h = measure[0](text) + measure[1](count) + int(21 * s), int(25 * s)
         x, y = int(12 * s), int(9 * s)
         self._plate = shared_body(self, w, h, RADIUS, RAIL, RAIL, RAIL)
