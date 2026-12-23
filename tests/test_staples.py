@@ -121,6 +121,12 @@ class LoadTest(unittest.TestCase):
         self.assertIsNone(sa.load(self.db, "Gibt es nicht", session=session))
         self.assertEqual(len(session.calls), 2)  # ganzer Name und ohne das letzte Wort, danach gemerkt
 
+    def test_changed_site_keeps_the_old_evaluation(self):
+        sa.load(self.db, "Ryzeal", session=FakeSession())
+        changed = unittest.mock.Mock(get=lambda url, params=None, timeout=None: FakeResponse([{"name": "Ryzeal"}]))
+        self.assertEqual(sa.load(self.db, "Ryzeal", refresh=True, session=changed).lists, 5)
+        self.assertTrue(self.db.staples("Ryzeal")["cards"])
+
     def test_old_data_is_refreshed_but_kept_when_offline(self):
         sa.load(self.db, "Ryzeal", session=FakeSession())
         data = self.db.staples("Ryzeal")

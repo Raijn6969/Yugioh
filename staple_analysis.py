@@ -115,6 +115,10 @@ def _load(db, archetype: str, refresh: bool, session) -> Optional[DeckTypeStats]
         if cached is not None:  # offline → lieber die alte Auswertung als gar keine
             return DeckTypeStats.from_json(cached) if cached.get("cards") is not None else None
         raise
+    if stats is not None and not stats.cards:
+        stats = None
+    if stats is None and cached and cached.get("cards"):
+        return DeckTypeStats.from_json(cached)  # Seite geändert: den guten alten Stand nicht überschreiben
     # Auch "unbekannt" merken (cards = None), damit nicht bei jedem Öffnen neu gefragt wird
     db.store_staples(archetype, stats.to_json() if stats else {"fetched_at": time.time(), "cards": None})
     return stats
