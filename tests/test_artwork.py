@@ -86,6 +86,12 @@ class ArtworkTest(unittest.TestCase):
         shine.follow(30, 20)  # die Maus bewegt sich schon: Der Durchlauf bricht dafür nicht ab
         self.assertEqual(shine._sweeping, motion.enabled())
         self.assertTrue(self.pump(root, lambda: not shine._sweeping and abs(shine.at - .5) < .02) or not motion.enabled())
+        if motion.enabled():
+            self.assertTrue(self.pump(root, lambda: not shine._move.active))
+            before, shown = shine.at, shine.image.tobytes()
+            shine.follow(31, 20)  # schon ein Pixel weiter bewegt das Licht, ohne auf den nächsten Takt zu warten
+            self.assertGreater(shine.at, before)
+            self.assertNotEqual(shine.image.tobytes(), shown)
         shine.rest()
         self.assertTrue(self.pump(root, lambda: shine.at in (0, 1)))
 

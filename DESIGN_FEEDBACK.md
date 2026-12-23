@@ -40,6 +40,7 @@ Stand: 23.12.2026
 - Folienglanz wie auf einer Secret Rare auf den Bildern des gerade gewählten Decks, immer und nur dort: gewählte Zeile im
   Verlauf und Kopf jeder Ansicht. Das Licht läuft einmal durch, folgt der Maus und ruht sonst.
   Dezent statt grell: das Kartenbild bleibt klar erkennbar (`foil.POWER` 0,6; volle Stärke war „etwas zu grell“).
+  Reaktiv: Das Licht folgt der Maus sofort und bei jedem Pixel, die Farben wechseln dabei deutlich mit.
 - Nicht gewählt: Schalter als umklappende Karte (Y2), Duellfeld mit Beschwörungskreis (Y3).
 
 ### Text und Zahlen
@@ -105,7 +106,8 @@ Stand: 23.12.2026
   Farbübergänge aus „Luro“ gefallen. Von sechs Yu-Gi-Oh-Ideen (A–F) ist B, Folienglanz auf der Titelkarte, „schon cool“.
   Der Claude-Standardlook ist ganz tabu. Glanz „für das jeweils ausgewählte Deck immer“, aber
   „viel zu langsam“, mindestens 200 % schneller. Die ganze App soll auf 144 Hz laufen.
-  Danach: Glanz „okay, aber etwas zu grell“, auf 60 % gedämpft.
+  Danach: Glanz „okay, aber etwas zu grell“, auf 60 % gedämpft. Dann „noch etwas
+  reaktiver“: folgt der Maus ohne Verzögerung, Farben wechseln schneller.
 
 ## Offen
 

@@ -19,6 +19,7 @@ START, SPAN = -.4, 1.8        # Weg des Lichts; 0…1 liegt im Bild (links oben 
 LEAN = .6                     # so schräg liegt das Lichtband
 REST = .34                    # Schimmer ohne Licht
 POWER = .6                    # Anteil des Glanzes am Bild; 1 war dem Nutzer zu grell
+TURNS = 3                     # so oft wechseln die Farben auf dem Weg des Lichts durch (ganze Zahl: Ende = Anfang)
 SWEEP_MS, FOLLOW_MS, REST_MS = 240, 35, 110
 _STEPS = np.linspace(0, 1, 1024, dtype=np.float32)
 _RAINBOW = np.array([colorsys.hls_to_rgb(i / 256, .54, 1) for i in range(256)], np.float32)
@@ -69,7 +70,7 @@ class Frames:
     def _make(self, i: int) -> Image.Image:
         at, p, light = START + SPAN * i / (COUNT - 1), self._p, self._light
         beam = np.exp(-((_STEPS - at) / .20) ** 2)[self._place]
-        color = np.roll(_RAINBOW, round(2 * 256 * i / (COUNT - 1)), axis=0)[self._hue]  # zwei volle Umläufe: Ende = Anfang
+        color = np.roll(_RAINBOW, round(TURNS * 256 * i / (COUNT - 1)), axis=0)[self._hue]
         shine = color * ((REST + .62 * beam) * self._texture)[..., None]
         ground = p * (.96 - .26 * beam)[..., None]                     # dunkler, damit die Farben tragen
         out = np.minimum(1, ground / (1 - np.minimum(.8, shine * .72))) * .62 + (1 - (1 - ground) * (1 - shine)) * .38
@@ -104,6 +105,7 @@ class Shine:
         self.at = 0.0                 # 0…1 auf dem Weg des Lichts; beide Enden = Ruhe
         self.image = plain
         self._resting = True
+        self._target = 0.0            # Maus, auf dem Weg des Lichts
         self._goal: Optional[float] = None  # dorthin, sobald der Durchlauf fertig ist
         self._sweeping = True
         self._last = None
@@ -120,11 +122,13 @@ class Shine:
 
     def _set(self, at: float, strength: float = 1.0) -> None:
         self.at = at
-        state = self.pictures.nearest(round(at * (COUNT - 1))), strength
-        if state != self._last:
-            self._last = state
-            picture = self.pictures[state[0]]
-            self.image = picture if state[1] == 1 else Image.blend(self.plain, picture, state[1])
+        place = at * (COUNT - 1)
+        low, high = self.pictures.nearest(int(place)), self.pictures.nearest(min(int(place) + 1, COUNT - 1))
+        between = round(min(1.0, max(0.0, (place - low) / (high - low))), 1) if high > low else 0.0
+        if (low, high, between, strength) != self._last:  # Zwischenstand mischen: Das Licht folgt jedem Pixel der Maus
+            self._last = low, high, between, strength
+            picture = Image.blend(self.pictures[low], self.pictures[high], between) if between else self.pictures[low]
+            self.image = picture if strength == 1 else Image.blend(self.plain, picture, strength)
             self.show(self.image)
 
     def follow(self, x: int, y: int) -> None:
@@ -140,21 +144,26 @@ class Shine:
                 self._follow(target)
 
     def _follow(self, target: float) -> None:
-        if self._resting and not self._move.active:
-            self.at = round(target)  # vom näheren Ende hereinkommen
-        self._resting = False
-        self._go(target, FOLLOW_MS)
+        self._target = target
+        if self._resting:
+            if not self._move.active:
+                self.at = round(target)  # vom näheren Ende hereinkommen
+            self._resting = False
+            self._go(lambda: self._target, FOLLOW_MS)
+        elif not self._move.active:      # sonst läuft das Licht noch herein und nimmt das neue Ziel mit
+            self._set(target)
 
     def rest(self) -> None:
         self._goal = None
         if not self._resting:
             self._resting = True
-            self._go(float(round(self.at)), REST_MS)
+            end = float(round(self.at))
+            self._go(lambda: end, REST_MS)
 
-    def _go(self, target: float, ms: int) -> None:
+    def _go(self, target: Callable[[], float], ms: int) -> None:
         self._move.cancel()
         start = self.at
-        self._move = motion.tween(self.widget, ms, lambda q: self._set(start + (target - start) * q))
+        self._move = motion.tween(self.widget, ms, lambda q: self._set(start + (target() - start) * q))
 
     def stop(self) -> None:
         self._move.cancel()
