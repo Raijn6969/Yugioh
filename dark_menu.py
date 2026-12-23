@@ -77,8 +77,9 @@ class DarkMenu:
         self.items.append({"label": label, "command": command, "variable": variable, "toggle": True, "icon": icon})
 
     def invoke(self, index: int):
-        self.close()
         item = self.items[index]
+        if not item.get("toggle"):  # ein Schalter springt nur um, das Menü bleibt offen
+            self.close()
         if item.get("toggle"):
             item["variable"].set(not item["variable"].get())
         elif "variable" in item:
@@ -203,8 +204,7 @@ class DarkMenu:
             return
 
         is_toggle = bool(item.get("toggle"))
-        checked = bool(item["variable"].get()) if is_toggle else (
-            "variable" in item and item["variable"].get() == item["value"])
+        checked = not is_toggle and "variable" in item and item["variable"].get() == item["value"]
         idle_fill = item.get("fill")
         idle_border = item.get("border") or idle_fill
         hover_color = item.get("hover", HOVER_BG)
@@ -232,14 +232,15 @@ class DarkMenu:
 
         text_id = row.create_text(pad_x + left_w, height // 2, text=item["label"], anchor="w", font=text_font, fill=fg)
 
-        toggle_id = idle_toggle = hover_toggle = None
+        def toggle_image(background: str) -> ImageTk.PhotoImage:
+            on = bool(item["variable"].get())
+            return self._photo(("toggle", toggle_w, toggle_h, on, background),
+                               lambda: _render_toggle(toggle_w, toggle_h, on, background))
+
+        toggle_id = None
         if is_toggle:
             tx, ty = width - pad_x - toggle_w, (height - toggle_h) // 2
-            idle_toggle = self._photo(("toggle", toggle_w, toggle_h, checked, idle_fill or BG),
-                                      lambda: _render_toggle(toggle_w, toggle_h, checked, idle_fill or BG))
-            hover_toggle = self._photo(("toggle", toggle_w, toggle_h, checked, hover_color),
-                                       lambda: _render_toggle(toggle_w, toggle_h, checked, hover_color))
-            toggle_id = row.create_image(tx, ty, image=idle_toggle, anchor="nw")
+            toggle_id = row.create_image(tx, ty, image=toggle_image(idle_fill or BG), anchor="nw")
 
         def on_enter(_event):
             row.itemconfigure(hover_bg, state="normal")
@@ -247,7 +248,7 @@ class DarkMenu:
             if icon_id is not None:
                 row.itemconfigure(icon_id, fill=hover_icon_fg)
             if toggle_id is not None:
-                row.itemconfigure(toggle_id, image=hover_toggle)
+                row.itemconfigure(toggle_id, image=toggle_image(hover_color))
 
         def on_leave(_event):
             row.itemconfigure(hover_bg, state="hidden")
@@ -255,8 +256,13 @@ class DarkMenu:
             if icon_id is not None:
                 row.itemconfigure(icon_id, fill=icon_fg)
             if toggle_id is not None:
-                row.itemconfigure(toggle_id, image=idle_toggle)
+                row.itemconfigure(toggle_id, image=toggle_image(idle_fill or BG))
+
+        def on_click(_event):
+            self.invoke(index)
+            if toggle_id is not None and self.is_open:
+                row.itemconfigure(toggle_id, image=toggle_image(hover_color))
 
         row.bind("<Enter>", on_enter)
         row.bind("<Leave>", on_leave)
-        row.bind("<ButtonRelease-1>", lambda e, i=index: self.invoke(i))
+        row.bind("<ButtonRelease-1>", on_click)

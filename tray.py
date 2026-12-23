@@ -105,8 +105,12 @@ class TrayIcon:
             menu.add_command("Diagnose kopieren", self._on_diagnose, icon="\uE8C8")
         if self._on_report is not None or self._on_diagnose is not None:
             menu.add_separator()
-        menu.add_checkbutton("Mit Windows starten", tk.BooleanVar(master=master, value=autostart.is_enabled()),
-                             self._toggle_autostart, icon="\uE770")
+        starts = tk.BooleanVar(master=master, value=autostart.is_enabled())
+
+        def toggle_autostart() -> None:
+            self._toggle_autostart()
+            starts.set(autostart.is_enabled())  # hat es nicht geklappt, springt der Schalter zurück
+        menu.add_checkbutton("Mit Windows starten", starts, toggle_autostart, icon="\uE770")
         menu.add_separator()
         menu.add_command("Neustart", self._on_restart, icon="\uE72C")
         menu.add_command("Beenden", self._on_quit, icon="\uE7E8", fg=BAD, hover=QUIT_HOVER, hover_fg="#ffffff")

@@ -1312,6 +1312,40 @@ class DarkMenuTest(unittest.TestCase):
         self.assertEqual(len(clicked), 2)
         self.assertGreater(heights[1], heights[0] * 1.3)
 
+    def test_switch_flips_and_leaves_the_menu_open(self):
+        import tray
+        icon = tray.TrayIcon.__new__(tray.TrayIcon)
+        icon._icon, icon._menu, icon._title, icon._update_version = None, None, "MD Importer 9.8", None
+        icon._on_restart = icon._on_quit = icon._on_update = icon._on_report = icon._on_diagnose = None
+        state, error = {"on": False}, []
+
+        def set_enabled(on):
+            if error:
+                return error[0]
+            state["on"] = on
+            return None
+        with mock.patch("autostart.is_enabled", lambda: state["on"]), \
+                mock.patch("autostart.set_enabled", set_enabled):
+            icon.show_menu(self.root, 500, 500)
+            self.root.update()
+            index = [i.get("label") for i in icon._menu.items].index("Mit Windows starten")
+            row = icon._menu.window.winfo_children()[0].winfo_children()[index]
+            switch = row.find_all()[-1]
+            images = []
+            for wanted in (True, False):
+                row.event_generate("<ButtonRelease-1>")
+                self.assertTrue(icon._menu.is_open)
+                self.assertEqual((state["on"], icon._menu.items[index]["variable"].get()), (wanted, wanted))
+                images.append(row.itemcget(switch, "image"))
+            self.assertNotEqual(*images)
+            row.event_generate("<Leave>")
+            off = row.itemcget(switch, "image")
+            error.append("gesperrt")  # Registry lehnt ab → der Schalter bleibt, wo er war
+            row.event_generate("<ButtonRelease-1>")
+            row.event_generate("<Leave>")
+            self.assertEqual(row.itemcget(switch, "image"), off)
+        icon.stop()
+
     def test_tray_menu_content_and_actions(self):
         import tray
         from window_style import BAD
