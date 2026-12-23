@@ -76,6 +76,7 @@ REMINDER_DELAY_MS = 6000  # erst das Ergebnis zeigen, dann die Erinnerung an die
 MEMORY_ALERT = "Nach Spiel-Update: Speicher nicht lesbar"
 SHORT_REMINDER = "Bitte Match History öffnen"
 READY = "Bereit für Import"
+DONE_MS = 10000  # so lange steht eine grüne Meldung ("kopiert", "erfolgreich" …), dann wieder READY
 REMINDER_CHECK_MS = 3000  # so oft prüfen, ob die Match History inzwischen geöffnet wurde (solange der Hinweis steht)
 STATUS_DECK_CHARS = 14  # längere MD-Decknamen in der Statuszeile kürzen (Platz neben dem ✕)
 MD_FRONT_RETRY_MS = 1000  # Dialoge ohne Zutun des Nutzers warten, bis Master Duel nicht mehr vorne liegt
@@ -137,6 +138,7 @@ class MasterDuelImporter:
         self._hidden_by_x = False  # ✕ hat das Overlay im Tray versteckt (bis der Deck-Editor wieder auftaucht)
         self._import_t0 = None  # Startzeit des laufenden Imports (für den Timer)
         self._status_base = READY  # Statustext ohne Laufzeit
+        self._status_done = False  # steht gerade eine grüne Meldung, die wieder verschwindet?
         self._moved = False  # Wurde das Fenster seit dem letzten Klick verschoben?
         self._position_warning = False  # Zeigt der Status gerade die Warnung "verdeckt …"?
         self._drag_offset = None  # Mausposition im Fenster beim Start des Verschiebens
@@ -199,7 +201,6 @@ class MasterDuelImporter:
                                  on_quit=lambda: self._run_on_ui(self.close),
                                  on_update=lambda: self._run_on_ui(self.updates.ask_when_idle),
                                  on_report=lambda: self._run_on_ui(self._create_report),
-                                 on_diagnose=lambda: self._run_on_ui(self._copy_diagnosis),
                                  on_menu=lambda x, y: self._run_on_ui(self._show_tray_menu, x, y))
 
         # Starte den unsichtbaren Radar für den Fenster-Fokus
@@ -320,18 +321,6 @@ class MasterDuelImporter:
             self._run_on_ui(self._on_report_done, *result)
 
         threading.Thread(target=work, daemon=True, name="report").start()
-
-    def _copy_diagnosis(self):
-        """Kurze Diagnose in die Zwischenablage (zum Einfügen in Discord)."""
-        try:
-            pyperclip.copy(bug_report.diagnosis(self.config, self._stats_db()))
-        except Exception as e:
-            append(LOG_FILE, f"[BERICHT] Diagnose nicht kopiert: {e}")
-            self.update_status("Diagnose nicht kopiert", BAD)
-            return
-        self.update_status("Diagnose kopiert – in Discord einfügen", GOOD)
-        if self.tray:
-            self.tray.notify("Diagnose kopiert – in Discord einfügen", "MD Importer")
 
     def _on_report_done(self, path, error):
         self._report_running = False
@@ -588,6 +577,7 @@ class MasterDuelImporter:
                         self.root.wm_attributes("-alpha", 0.95)
                         self.is_visible = True
                         self.bar.appear()
+                        self._expire_status()
                         dlog("[UI] gezeigt: Editor")
                 else:
                     if self.is_visible:
@@ -1026,6 +1016,22 @@ class MasterDuelImporter:
             detail = f"{missing} Gegner-Deck{'s fehlen' if missing != 1 else ' fehlt'}"
         self.bar.state(self._status_text(), color, kind, detail)
         self._show_progress()
+        self._status_done = kind == "good"
+        self._expire_status()
+
+    def _expire_status(self):
+        """Grüne Meldungen verschwinden nach DONE_MS; Warnungen und Fehler bleiben. Ist die Leiste gerade ausgeblendet,
+        zählt die Zeit erst ab dem Wiedereinblenden."""
+        waiting = self._after_ids.pop("status", None)
+        if waiting is not None:
+            self.root.after_cancel(waiting)
+        if self._status_done and self.is_visible:
+            self._after_ids["status"] = self.root.after(DONE_MS, self._clear_status)
+
+    def _clear_status(self):
+        self._after_ids.pop("status", None)
+        if self.is_visible:
+            self.update_status(*((MEMORY_ALERT, WARN) if self._alert_shown else (READY, GOOD)))
 
     def _show_progress(self):
         """Linie unter dem Text: Anteil der abgearbeiteten Karten (Import) bzw. gelesenen Plätze (Scan, "12/40")."""

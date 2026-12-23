@@ -20,7 +20,7 @@ import autostart
 import win_api
 from app_icon import create_icon_image
 from dark_menu import DarkMenu
-from window_style import BLUE, DANGER, ORANGE, PINK, SIZE_TEXT, TEAL, font
+from window_style import DANGER, ORANGE, PINK, SIZE_TEXT, TEAL, font
 
 try:
     import pystray
@@ -29,7 +29,7 @@ except ImportError:  # Ohne pystray läuft das Programm einfach ohne Tray-Icon
 
 WM_RBUTTONUP = 0x0205
 # Symbolfelder im Tray-Menü, angelehnt an Kartenrahmen: Falle, Ritual, Zauber, Effektmonster
-REPORT, DIAGNOSE, AUTOSTART, RESTART = PINK, BLUE, TEAL, ORANGE
+REPORT, AUTOSTART, RESTART = PINK, TEAL, ORANGE
 
 
 def _split_title(title: str):
@@ -58,12 +58,11 @@ def _icon_class(on_menu: Callable[[int, int], None]):
 class TrayIcon:
     def __init__(self, title: str, on_restart: Callable[[], None], on_quit: Callable[[], None],
                  on_update: Optional[Callable[[], None]] = None, on_report: Optional[Callable[[], None]] = None,
-                 on_diagnose: Optional[Callable[[], None]] = None,
                  on_menu: Optional[Callable[[int, int], None]] = None):
         self._icon = None
         self._menu: Optional[DarkMenu] = None
         self._title, self._on_restart, self._on_quit = title, on_restart, on_quit
-        self._on_update, self._on_report, self._on_diagnose = on_update, on_report, on_diagnose
+        self._on_update, self._on_report = on_update, on_report
         self._update_version: Optional[str] = None  # neuere Version gefunden → Menüpunkt "Update installieren"
         if pystray is None:
             return
@@ -75,8 +74,6 @@ class TrayIcon:
                  pystray.Menu.SEPARATOR]
         if on_report is not None:
             items.append(pystray.MenuItem("Fehlerbericht erstellen", lambda icon, item: on_report()))
-        if on_diagnose is not None:
-            items.append(pystray.MenuItem("Diagnose kopieren", lambda icon, item: on_diagnose()))
         items += [pystray.MenuItem("Mit Windows starten", lambda icon, item: self._toggle_autostart(),
                                    checked=lambda item: autostart.is_enabled()),
                   pystray.MenuItem("Neustart", lambda icon, item: on_restart()),
@@ -99,8 +96,6 @@ class TrayIcon:
                              icon="\uE896", primary=True)
         if self._on_report is not None:
             menu.add_command("Fehlerbericht erstellen", self._on_report, icon="\uEBE8", tint=REPORT)
-        if self._on_diagnose is not None:
-            menu.add_command("Diagnose kopieren", self._on_diagnose, icon="\uE8C8", tint=DIAGNOSE)
         starts = tk.BooleanVar(master=master, value=autostart.is_enabled())
 
         def toggle_autostart() -> None:

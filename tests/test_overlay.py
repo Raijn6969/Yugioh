@@ -95,6 +95,31 @@ class OverlayTest(unittest.TestCase):
             root.update()
             time.sleep(0.01)
 
+    def test_green_status_expires_while_visible_and_warnings_stay(self):
+        with mock.patch.object(Overlay, "DONE_MS", 60):
+            root, app = self.open_app()
+            shown = lambda: app.status_label.cget("text")  # noqa: E731
+            app.update_status("Deck-Code kopiert", Overlay.GOOD)
+            self.assertEqual(shown(), "Deck-Code kopiert")
+            self.pump(root, 0.2)
+            self.assertEqual(shown(), Overlay.READY)
+            app.update_status("Deck-Code kopiert", Overlay.GOOD)
+            app.update_status("Abbruch / Fehler", Overlay.BAD)   # der Fehler erbt die Frist nicht
+            self.pump(root, 0.2)
+            self.assertEqual(shown(), "Abbruch / Fehler")
+            app.is_visible = False                               # Leiste ausgeblendet: niemand konnte es lesen
+            app.update_status("Import Erfolgreich!", Overlay.GOOD)
+            self.pump(root, 0.2)
+            self.assertEqual(shown(), "Import Erfolgreich!")
+            app.is_visible = True
+            app._expire_status()
+            self.pump(root, 0.2)
+            self.assertEqual(shown(), Overlay.READY)
+            app._show_memory_alert()                             # das Speicher-Problem besteht noch
+            app.update_status("Deck-Code kopiert", Overlay.GOOD)
+            self.pump(root, 0.2)
+            self.assertEqual(shown(), Overlay.MEMORY_ALERT)
+
     def test_dialogs_also_wait_while_a_duel_runs_with_another_window_in_front(self):
         root, app = self.open_app()
         app.match_watch.enabled = False   # der Wächter-Thread soll den Stand im Test nicht überschreiben
@@ -1366,7 +1391,7 @@ class DarkMenuTest(unittest.TestCase):
         import tray
         icon = tray.TrayIcon.__new__(tray.TrayIcon)
         icon._icon, icon._menu, icon._title, icon._update_version = None, None, "MD Importer 9.8", None
-        icon._on_restart = icon._on_quit = icon._on_update = icon._on_report = icon._on_diagnose = None
+        icon._on_restart = icon._on_quit = icon._on_update = icon._on_report = None
         state, error = {"on": False}, []
 
         def set_enabled(on):
@@ -1418,38 +1443,35 @@ class DarkMenuTest(unittest.TestCase):
         icon._icon, icon._menu, icon._title, icon._update_version = None, None, "MD Importer 9.5.2", None
         icon._on_restart, icon._on_quit = lambda: calls.append("restart"), lambda: calls.append("quit")
         icon._on_update, icon._on_report = lambda: calls.append("update"), lambda: calls.append("report")
-        icon._on_diagnose = lambda: calls.append("diagnose")
         state = {"on": True}
         with mock.patch("autostart.is_enabled", lambda: state["on"]), \
                 mock.patch("autostart.set_enabled", lambda on: state.update(on=on)):
             icon.show_menu(self.root, 500, 500)
             self.assertEqual([i.get("label") for i in icon._menu.items],
-                             ["MD Importer", "Fehlerbericht erstellen", "Diagnose kopieren", "Mit Windows starten",
-                              "Neustart", None, "Beenden"])
+                             ["MD Importer", "Fehlerbericht erstellen", "Mit Windows starten", "Neustart", None, "Beenden"])
             self.assertTrue(icon._menu.items[0]["disabled"])
             self.assertEqual(icon._menu.items[0]["badge"], "9.5.2")
-            self.assertTrue(icon._menu.items[3]["variable"].get())  # Schalter = Registry
+            self.assertTrue(icon._menu.items[2]["variable"].get())  # Schalter = Registry
             # Alle klickbaren Punkte tragen Symbole; Hover auf Schalter und Beenden läuft fehlerfrei
             clickable = [i for i in icon._menu.items if not i.get("separator") and not i.get("disabled")]
             self.assertTrue(all(i.get("icon") for i in clickable))
-            self.assertEqual(len({i["tint"] for i in clickable}), 5)  # jeder Knopf hat seine eigene Farbe
+            self.assertEqual(len({i["tint"] for i in clickable}), 4)  # jeder Knopf hat seine eigene Farbe
             rows = icon._menu.window.winfo_children()[0].winfo_children()
-            for idx in (3, len(rows) - 1):
+            for idx in (2, len(rows) - 1):
                 rows[idx].event_generate("<Enter>")
                 rows[idx].event_generate("<Leave>")
-            icon._menu.invoke(2)  # Diagnose kopieren
-            icon._menu.invoke(3)  # Mit Windows starten
+            icon._menu.invoke(2)  # Mit Windows starten
             self.assertFalse(state["on"])
             icon.set_update("9.6")
             icon.show_menu(self.root, 500, 500)   # ersetzt das offene Menü
-            self.assertFalse(icon._menu.items[4]["variable"].get())
+            self.assertFalse(icon._menu.items[3]["variable"].get())
             self.assertEqual(icon._menu.items[1]["label"], "Update auf 9.6 installieren")
             self.assertEqual(icon._menu.items[1]["icon"], "\uE896")
             self.assertEqual([i for i in icon._menu.items if i.get("primary")], [icon._menu.items[1]])
             icon._menu.invoke(1)
             icon.show_menu(self.root, 500, 500)
             icon._menu.invoke(len(icon._menu.items) - 1)
-        self.assertEqual(calls, ["diagnose", "update", "quit"])
+        self.assertEqual(calls, ["update", "quit"])
         icon.stop()
 
 
