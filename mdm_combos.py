@@ -8,7 +8,7 @@ gegen die sie durchspielt. match() sagt, welche Karten dem Deck fehlen und wie w
 
 import re
 import time
-from itertools import combinations
+from itertools import product
 from math import comb
 from typing import Dict, List, NamedTuple, Optional
 
@@ -22,6 +22,8 @@ CACHE_DAYS = 3
 MAX_DEPTH = 3            # Verzweigungen in Verzweigungen …
 HAND_SIZE = 5            # Wahrscheinlichkeit als Erster (5 Karten)
 LIMIT = 100              # Combos pro Deck-Typ
+# Platzhalter, die jede Karte erfüllt (die Starthand hat immer genug davon)
+FREE_CARD = {"", "any", "card", "any card", "discard", "any discard"}
 
 
 class Entry(NamedTuple):
@@ -80,6 +82,7 @@ class ComboMatch(NamedTuple):
     combo: Combo
     missing: List[str]
     odds: Optional[float]
+    at_most: bool = False   # dazu braucht es eine bestimmte Art Karte, die nicht mitgerechnet ist
 
 
 def _plain(x):
@@ -173,6 +176,8 @@ def _load(db, archetype: str, refresh: bool, session) -> Optional[ComboSet]:
         if cached is not None:  # offline → lieber den alten Stand als gar keinen
             return ComboSet.from_json(cached) if cached.get("combos") is not None else None
         raise
+    if (found is None or not found.combos) and cached and cached.get("combos"):
+        return ComboSet.from_json(cached)  # Seite geändert: den guten alten Stand nicht überschreiben
     # Auch "unbekannt" merken (combos = None), damit nicht bei jedem Öffnen neu gefragt wird
     db.store_combos(archetype, found.to_json() if found else {"fetched_at": time.time(), "combos": None})
     return found
@@ -193,19 +198,29 @@ def match(combo: Combo, main: Dict[str, int], extra: Dict[str, int]) -> ComboMat
     Extra Deck) zählen aus beiden.
     """
     mine, other = _copies(main), _copies(extra)
-    start = list(dict.fromkeys((h.name for h in combo.start if h.name)))  # shortcut: 2× derselbe Name zählt einmal
-    missing = [n for n in start if name_key(n) not in mine]
+    need: Dict[str, int] = {}   # {name_key: so oft auf der Hand}
+    for h in combo.start:
+        if h.name:
+            need[name_key(h.name)] = need.get(name_key(h.name), 0) + 1
+    start = list(dict.fromkeys(h.name for h in combo.start if h.name))
+    missing = [n for n in start if mine.get(name_key(n), 0) < need[name_key(n)]]
     missing += [n for n in dict.fromkeys(combo.required)
                 if name_key(n) not in mine and name_key(n) not in other and n not in missing]
     total = sum(mine.values())
     if missing or not start or total < 1:
         return ComboMatch(combo, missing, None)
-    counts = [mine[name_key(n)] for n in start]
+    counts = [(mine[key], least) for key, least in need.items()]
     n = min(HAND_SIZE, total)
-    # Inklusion–Exklusion: Σ (−1)^|S| · C(N − Σc, n) / C(N, n) über alle Teilmengen S der Startkarten
-    odds = sum((-1) ** size * comb(total - sum(subset), n)
-               for size in range(len(counts) + 1) for subset in combinations(counts, size)) / comb(total, n)
-    return ComboMatch(combo, missing, max(0.0, min(1.0, odds)))
+    rest = total - sum(copies for copies, _ in counts)
+    ways = 0   # alle Hände mit mindestens so vielen Kopien jeder Startkarte
+    for drawn in product(*(range(least, copies + 1) for copies, least in counts)):
+        if sum(drawn) <= n:
+            hand = comb(rest, n - sum(drawn))
+            for (copies, _), k in zip(counts, drawn):
+                hand *= comb(copies, k)
+            ways += hand
+    at_most = any(not h.name and h.generic.strip().lower() not in FREE_CARD for h in combo.start)
+    return ComboMatch(combo, missing, ways / comb(total, n), at_most)
 
 
 def ranked(combos: List[Combo], main: Dict[str, int], extra: Dict[str, int]) -> List[ComboMatch]:

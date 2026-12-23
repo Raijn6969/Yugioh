@@ -239,6 +239,30 @@ class MatchTest(unittest.TestCase):
         only_a = sum(1 for h in hands if "A" in {deck[i] for i in h})
         self.assertAlmostEqual(mc.match(self.combo([card("A")]), main, {}).odds, only_a / len(hands))
 
+    def test_same_start_card_twice_needs_two_copies(self):
+        main = {"A": 3, **{f"X{i}": 1 for i in range(7)}}
+        deck = [name for name, copies in main.items() for _ in range(copies)]
+        hands = list(combinations(deck, 5))
+        result = mc.match(self.combo([card("A"), card("A")]), main, {})
+        self.assertAlmostEqual(result.odds, sum(h.count("A") >= 2 for h in hands) / len(hands))
+        self.assertEqual(mc.match(self.combo([card("A"), card("A")]), {"A": 1, "B": 9}, {}).missing, ["A"])
+
+    def test_restricted_placeholder_gives_an_upper_bound(self):
+        from combo_panel import odds_text
+        from window_style import INFO
+        main = {"A": 30, "B": 10}
+        limited = mc.match(self.combo([card("A"), {"generic": "Any Spellcaster"}]), main, {})
+        self.assertTrue(limited.at_most)
+        self.assertFalse(mc.match(self.combo([card("A"), {"generic": "Any card"}]), main, {}).at_most)
+        self.assertEqual(odds_text(limited.odds, True), ("höchstens 100 % als Erster", INFO))
+
+    def test_changed_site_keeps_the_old_combos(self):
+        db = make_db()
+        first = mc.load(db, "Elfnote", session=FakeSession())
+        empty = unittest.mock.Mock(get=lambda url, params=None, timeout=None: FakeResponse([]))
+        self.assertEqual(mc.load(db, "Elfnote", refresh=True, session=empty).combos, first.combos)
+        self.assertTrue(db.combos("Elfnote")["combos"])
+
     def test_only_placeholders_or_missing_card_give_no_odds(self):
         self.assertIsNone(mc.match(self.combo([{"generic": "Any"}]), MAIN, EXTRA).odds)
         self.assertIsNone(mc.match(self.combo([card("Elfnote Tinia")], ["Fehlt"]), MAIN, EXTRA).odds)
@@ -316,7 +340,7 @@ class ComboPanelTest(unittest.TestCase):
         self.assertEqual(len(rows), 2)  # nur spielbare
         texts = self.texts(panel.inner)
         self.assertIn("Tinia Loop", texts)
-        self.assertIn("Elfnote Tinia + beliebig (Non-FIRE)", texts)
+        self.assertIn("Elfnote Tinia + beliebig (Non-FIRE)", [t.replace("\n", " ") for t in texts])
         self.assertNotIn("Braucht Ash", texts)
         # je Zeile eine Zeichenfläche; "beliebig" als graue Fläche (hier mit Attribut statt "?"), Karte ohne Bild leer
         first, second = self.canvases(panel.inner)

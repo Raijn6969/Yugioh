@@ -99,10 +99,12 @@ def draw_attribute(canvas: tk.Canvas, x: float, y: float, size: float, attribute
                                width=width, capstyle=tk.ROUND)
 
 
-def odds_text(odds: Optional[float]) -> Tuple[str, str]:
+def odds_text(odds: Optional[float], at_most: bool = False) -> Tuple[str, str]:
     """(Text, Farbe) der Chance auf die Starthand."""
     if odds is None:
         return "–", MUTED
+    if at_most:
+        return f"höchstens {odds * 100:.0f} % als Erster", INFO
     return f"{odds * 100:.0f} % als Erster", GOOD if odds >= GOOD_ODDS else INFO
 
 
@@ -361,7 +363,8 @@ class ComboPanel:
         wide = self.type_segment.total + self.filter_segment.total > int(450 * s)  # viele Deck-Typen: untereinander
         self.type_segment.pack(side=tk.TOP if wide else tk.LEFT, anchor="w", pady=(0, int(6 * s) if wide else 0))
         self.filter_segment.pack(side=tk.TOP if wide else tk.RIGHT, anchor="w")
-        self.footer.config(text=f"Prozent: alle Startkarten sind unter den ersten 5 Karten. "
+        hint = " „höchstens“: Es braucht noch eine bestimmte Art Karte." if any(m.at_most for m in matches) else ""
+        self.footer.config(text=f"Prozent: die genannten Karten sind unter den ersten 5 Karten.{hint} "
                                 f"Stand {when(combo_set.fetched_at)}")
         self._fill()
 
@@ -403,8 +406,10 @@ class ComboPanel:
             combo.title, "" if repeats_title(combo) else hand_text(combo), star=combo.featured,
             warn="Fehlt: " + ", ".join(match.missing) if match.missing else "",
             pictures=[self.passcodes.get(name_key(c.name)) if c.name else None for c in cards],
-            placeholder=placeholder, right="–" if match.odds is None else f"{match.odds * 100:.0f} %",
-            right_note=votes), self.small, self.s, command=lambda: self.show_combo(index)).pack(fill=tk.X)
+            placeholder=placeholder, right="–" if match.odds is None else
+            ("höchstens " if match.at_most else "") + f"{match.odds * 100:.0f} %",
+            right_note=votes, text_lines=2 if match.at_most else 1), self.small, self.s,
+                command=lambda: self.show_combo(index)).pack(fill=tk.X)
 
     def show_combo(self, index: int) -> None:
         """Detailansicht der Combo (Index in der angezeigten Liste); fehlende Bilder kommen danach nach."""
@@ -425,7 +430,7 @@ class ComboPanel:
         info = [f"von {combo.author}"] if combo.author else []
         self._label(" · ".join(info + [f"{combo.votes} Stimmen"] + ([f"Stand {date_text(combo.updated)}"]
                                                               if combo.updated else [])), self.font_small, MUTED)
-        odds, color = odds_text(match.odds)
+        odds, color = odds_text(match.odds, match.at_most)
         self._label(odds if repeats_title(combo) else f"Starthand: {hand_text(combo)}  ·  {odds}",
                     self.font_small_bold, color, (int(6 * s), 0))
         if match.missing:
