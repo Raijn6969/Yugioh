@@ -38,6 +38,13 @@ class FrameTimingTest(unittest.TestCase):
         self.assertEqual(self.next_delay(60, 1, 2), 14)
         self.assertEqual(self.next_delay(120, 1, 2), 5)
 
+    def test_auto_follows_the_screen_up_to_144(self):
+        for hz, expected in ((60, 60), (144, 144), (240, 144)):
+            with self.subTest(hz=hz), mock.patch.object(motion, "win32api", create=True) as api:
+                api.error = OSError
+                api.EnumDisplaySettings.return_value.DisplayFrequency = hz
+                self.assertEqual(motion._auto_hz(mock.Mock()), expected)
+
     def test_overrun_leaves_time_for_canvas_redraw(self):
         self.assertGreaterEqual(self.next_delay(60, 0, 30), 3)
 

@@ -71,11 +71,23 @@ class ArtworkTest(unittest.TestCase):
 
     def test_foil_rests_at_both_ends_and_shines_in_between(self):
         noise = Image.effect_noise((60, 40), 60).convert("RGB")
-        pictures = foil.frames(noise, 1.0, lambda p: p)
-        self.assertEqual((len(pictures), pictures[0].size), (foil.COUNT, (60, 40)))
+        pictures = foil.Frames(noise, 1.0, lambda p: p)
+        for worker in pictures.workers:
+            worker.join(5)
+        self.assertEqual([pictures.nearest(i) for i in range(foil.COUNT)], list(range(foil.COUNT)))  # alle fertig
         self.assertIs(pictures[0], pictures[-1])
         self.assertNotEqual(pictures[0].tobytes(), pictures[foil.COUNT // 2].tobytes())
-        foil.frames(Image.new("RGB", (30, 20), (9, 9, 9)), 1.0, lambda p: p)  # ohne helle Stelle: keine Sterne, kein Fehler
+        foil.Frames(Image.new("RGB", (30, 20), (9, 9, 9)), 1.0, lambda p: p).stop()  # ohne helle Stelle: keine Sterne, kein Fehler
+
+    def test_mouse_takes_over_after_the_sweep(self):
+        root, noise = self.tk_root(), Image.effect_noise((60, 40), 60).convert("RGB")
+        shine = foil.Shine(root, noise, foil.Frames(noise, 1.0, lambda p: p), lambda picture: None)
+        self.addCleanup(shine.stop)
+        shine.follow(30, 20)  # die Maus bewegt sich schon: Der Durchlauf bricht dafür nicht ab
+        self.assertEqual(shine._sweeping, motion.enabled())
+        self.assertTrue(self.pump(root, lambda: not shine._sweeping and abs(shine.at - .5) < .02) or not motion.enabled())
+        shine.rest()
+        self.assertTrue(self.pump(root, lambda: shine.at in (0, 1)))
 
     def test_selected_deck_shines_in_view_and_head(self):
         root = self.tk_root()

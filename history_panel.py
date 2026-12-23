@@ -11,7 +11,7 @@ Deck-Code), den Deck-Code zu kopieren oder es aus dem Verlauf zu löschen; der K
 import time
 import tkinter as tk
 from collections import Counter
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageTk
 
@@ -114,6 +114,7 @@ class DeckRow(tk.Canvas):
         self._width = 0
         self._shown_glow = None
         self._ground = self._band = self._glow_tween = self._open_tween = None
+        self._ground_picture = self._on_ground = None
         self.painter = painter
         self.shine: Optional[foil.Shine] = None   # Folienglanz der gewählten Zeile
         self.buttons: List[tk.Widget] = []
@@ -129,6 +130,7 @@ class DeckRow(tk.Canvas):
         if self.winfo_exists():
             self._drop_shine()
             self.full, self.calm, self.colors = result
+            self._on_ground = None
             self._shown_glow = None
             if self._width:  # sonst zeichnet gleich _on_configure
                 self.draw()
@@ -137,19 +139,17 @@ class DeckRow(tk.Canvas):
     # ── Folienglanz ──
     def _want_shine(self) -> None:
         full, scale = self.full, self.s
-        if not self.selected or self.shine is not None or full is None or full.getbbox() is None:
+        if not self.selected or self.shine is not None or not self._width or full is None or full.getbbox() is None:
             return
-        alpha = full.getchannel("A")
+        plain, alpha = self._solid()[1], full.getchannel("A")
 
-        def finish(shiny: Image.Image) -> Image.Image:
-            shiny.putalpha(alpha)
-            return shiny
-
-        def deliver(pictures: list) -> None:
+        def deliver(pictures: foil.Frames) -> None:
             if self.winfo_exists() and self.selected and self.shine is None and self.full is full:
-                self.shine = foil.Shine(self, full, pictures, lambda picture: self._paint_band())
-                self._paint_band()
-        self.painter.want(None, (), lambda: foil.frames(full, scale, finish), deliver)
+                self.shine = foil.Shine(self, plain, pictures, lambda picture: self._paint_band())
+            else:
+                pictures.stop()
+        self.painter.want(None, (), lambda: foil.Frames(
+            full, scale, lambda shiny: Image.composite(shiny, plain, alpha)), deliver)
 
     def _drop_shine(self) -> None:
         if self.shine is not None:
@@ -216,22 +216,33 @@ class DeckRow(tk.Canvas):
     def _on_configure(self, event) -> None:
         if event.width != self._width:
             self._width = event.width
+            self._drop_shine()
             self.draw()
+            self._want_shine()
+
+    def _solid(self) -> Tuple[Image.Image, Image.Image]:
+        """(ruhige, volle Streifen) auf dem Grund der Zeile: ohne Durchsichtigkeit zeigt Tk sie zehnmal schneller."""
+        if self._on_ground is None:
+            size, left = self.full.size, self._width - self.full.width
+            ground = (self._ground_picture.crop((left, 0, self._width, size[1])) if self._ground_picture is not None
+                      else Image.new("RGB", size, BG))
+            self._on_ground = tuple(Image.composite(p.convert("RGB"), ground, p.getchannel("A"))
+                                    for p in (self.calm, self.full))
+        return self._on_ground
 
     def _paint_band(self) -> None:
-        glow = round(self._glow * 5) / 5
         if self.full is None or not self._width:
             return
-        full = self.shine.image if self.shine is not None else self.full
+        calm, plain = self._solid()
+        full = self.shine.image if self.shine is not None else plain
+        glow = 1 if self.selected and self.shine is not None else self._glow
         if (glow, self._pressed, id(full)) == self._shown_glow:  # das Bild steht schon (jedes neue kostet 2 ms)
             self.itemconfigure("band", image=self._band)
             return
         self._shown_glow, self._shown = (glow, self._pressed, id(full)), full  # _shown hält die id gültig
-        picture = full if glow == 1 else self.calm if glow == 0 else Image.blend(self.calm, full, glow)
+        picture = full if glow == 1 else calm if glow == 0 else Image.blend(calm, full, glow)
         if self._pressed:
-            light = Image.new("RGBA", picture.size, "#ffffff")
-            light.putalpha(picture.getchannel("A"))  # die Ränder bleiben durchsichtig
-            picture = Image.blend(picture, light, PRESS_LIGHT)
+            picture = Image.blend(picture, Image.new("RGB", picture.size, "#ffffff"), PRESS_LIGHT)
         if self._band is None:
             self._band = ImageTk.PhotoImage(picture, master=self)
         else:
@@ -252,6 +263,7 @@ class DeckRow(tk.Canvas):
         self._width = width = self.winfo_width() if self.winfo_width() > 1 else int(480 * s)
         height = int(ROW_OPEN * s)
         self._rate_items: List[tuple] = []
+        self._on_ground = self._ground_picture = None
         if self.selected:
             if glow.ON:
                 ground = glow.spots((width, height), self.colors[0], BG, (

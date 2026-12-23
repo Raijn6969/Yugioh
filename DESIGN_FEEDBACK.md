@@ -49,6 +49,9 @@ Stand: 23.12.2026
 
 ### Bewegung
 - Kleine, weiche Animationen beim Bedienen; Reaktion schon beim Drücken. Abschaltbar, ab Werk an.
+- Schnell: Effekte starten sofort und sind in etwa einer Viertelsekunde vorbei (Folienglanz 0,24 s; 0,9 s war „viel zu
+  langsam“).
+- Die ganze App läuft mit 144 Hz: jede Bewegung zeigt bei jedem Takt ein neues Bild, keine festen Zwischenstufen.
 - Kein Flackern, Aufblitzen oder Ruckeln beim Öffnen und Wechseln; das Overlay verschwindet sofort, wenn es soll.
 - Keine Dauerschleifen.
 
@@ -99,7 +102,8 @@ Stand: 23.12.2026
 - **23.12.2026** Zahlen im Verlauf nicht selbsterklärend. Klick auf „Side“ hakte. Tray: Menü offen lassen, Schalter
   animieren, Knöpfe klarer trennen, nur Symbole, keine so starken Farben. Mehr Yu-Gi-Oh-Stil. Statustext blieb stehen.
   Farbübergänge aus „Luro“ gefallen. Von sechs Yu-Gi-Oh-Ideen (A–F) ist B, Folienglanz auf der Titelkarte, „schon cool“.
-  Der Claude-Standardlook ist ganz tabu. Glanz „für das jeweils ausgewählte Deck immer“.
+  Der Claude-Standardlook ist ganz tabu. Glanz „für das jeweils ausgewählte Deck immer“, aber
+  „viel zu langsam“, mindestens 200 % schneller. Die ganze App soll auf 144 Hz laufen.
 
 ## Offen
 

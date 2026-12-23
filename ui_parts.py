@@ -362,7 +362,6 @@ class Rail(tk.Canvas):
             self._accent_tween.cancel()
 
         def step(q: float) -> None:
-            q = round(q * 8) / 8  # jede Zwischenfarbe ist ein Bild
             self._accent, self._active_fill = (motion.mix(a, b, q) for a, b in zip(start, colors))
             self._draw_mark()
             self._place_names()

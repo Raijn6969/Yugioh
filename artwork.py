@@ -190,7 +190,7 @@ def paint(look: Look, width: int, scale: float, folder: str = card_images.FOLDER
 
 
 def foil_frames(image: Image.Image, look: Look, scale: float,
-                folder: str = card_images.FOLDER) -> Optional[Tuple[int, Image.Image, List[Image.Image]]]:
+                folder: str = card_images.FOLDER) -> Optional[Tuple[int, Image.Image, foil.Frames]]:
     """Folienglanz zum Ergebnis von paint(): (linke Kante, Ausschnitt ohne Glanz, Lichtstände), None ohne Bilder."""
     (width, height), band = image.size, min(image.width, int(look.band * scale))
     mask = strips(look.codes, (band, height), int(look.strip * scale), 24 * scale, look.fade, folder).getchannel("A")
@@ -204,7 +204,7 @@ def foil_frames(image: Image.Image, look: Look, scale: float,
     left = width - band + box[0]
     mask = mask.crop((box[0], 0, band, height))
     plain = image.crop((left, 0, width, height))
-    return left, plain, foil.frames(plain, scale, lambda shiny: Image.composite(shiny, plain, mask))
+    return left, plain, foil.Frames(plain, scale, lambda shiny: Image.composite(shiny, plain, mask))
 
 
 # ── Hintergrund-Rechner ──
@@ -243,7 +243,7 @@ class Painter:
     """Rechnet Bilder nebenher; deliver(Ergebnis) läuft im Tk-Thread (sofort, wenn das Bild schon fertig ist).
     loads=False: Fehlende Karten lädt jemand anderes."""
 
-    POLL_MS = 15
+    POLL_MS = 5  # läuft nur, solange gerechnet wird
 
     def __init__(self, widget: tk.Misc, folder: str = card_images.FOLDER, loads: bool = True):
         self.widget, self.folder, self.loads = widget, folder, loads
@@ -409,7 +409,7 @@ class Banner(tk.Canvas):
         self.lead: Optional[Banner] = None          # wessen twin diese Fläche ist
         self.shine: Optional[foil.Shine] = None     # Folienglanz (beim twin führt ihn der lead)
         self._shine_left = 0
-        self._shine_photo = self._shine_job = None
+        self._shine_photo = self._shine_for = None  # _shine_for: Bild, zu dem gerade ein Glanz entsteht
         self.colors = NEUTRAL
         self.picture: Optional[Image.Image] = None  # der gezeigte Ausschnitt
         self.edge = width or 10 ** 6                # ab hier liegen Kartenbilder unter dem Text
@@ -470,8 +470,8 @@ class Banner(tk.Canvas):
             self.on_colors(self.colors)
         lead = self._leading()
         if lead is None:
-            if look.foil and look.codes:  # erst wischt das Bild herein, dann läuft das Licht darüber
-                self._shine_job = self.after(WIPE_MS if animate else 0, lambda: self._want_shine(look, result[0]))
+            if look.foil and look.codes:
+                self._want_shine(look, result[0], animate)
         elif lead.shine is not None and lead.look == look:
             self._show_shine(lead._shine_left, lead.shine.image)
 
@@ -481,15 +481,21 @@ class Banner(tk.Canvas):
         lead = self.lead
         return lead if lead is not None and lead.winfo_exists() and lead.twin is self else None
 
-    def _want_shine(self, look: Look, image: Image.Image) -> None:
-        self._shine_job, scale, folder = None, self.s, self.folder
+    def _want_shine(self, look: Look, image: Image.Image, animate: bool) -> None:
+        """Das Licht folgt dem hereinwischenden Bild: Nach einem Drittel der Zeit liegen die Kartenbilder schon frei."""
+        scale, folder = self.s, self.folder
+        start, self._shine_for = time.perf_counter() + (WIPE_MS / 3000 if animate and motion.enabled() else 0), image
 
         def deliver(result: Optional[tuple]) -> None:
-            if result is None or look != self.look or image.width != self._width or self._leading() is not None:
+            if result is None:
+                return
+            if self._shine_for is not image or self._leading() is not None:  # inzwischen überholt
+                result[2].stop()
                 return
             self._stop_shine()
             self._shine_left, plain, pictures = result
-            self.shine = foil.Shine(self, plain, pictures, self._light)
+            self.shine = foil.Shine(self, plain, pictures, self._light,
+                                    max(0, round((start - time.perf_counter()) * 1000)))
         self.painter.want(None, (), lambda: foil_frames(image, look, scale, folder), deliver)
 
     def _light(self, picture: Image.Image) -> None:
@@ -507,9 +513,7 @@ class Banner(tk.Canvas):
         self.coords(self._shine_item, left, 0)
 
     def _stop_shine(self) -> None:
-        if self._shine_job is not None:
-            self.after_cancel(self._shine_job)
-            self._shine_job = None
+        self._shine_for = None
         if self.shine is not None:
             self.shine.stop()
             self.shine = None
@@ -544,14 +548,10 @@ class Banner(tk.Canvas):
         self.settle()
         for text in self.texts:
             text.on_picture()
-        width, soft, last = new.width, int(160 * self.s), [-1]
+        width, soft = new.width, int(160 * self.s)
         ramp = _ramp(2 * width + soft, width, width + soft).resize((2 * width + soft, new.height)) if animate else None
 
         def step(q: float) -> None:
-            stage = round(q * 24)
-            if stage == last[0]:
-                return
-            last[0] = stage
             if q >= 1 or ramp is None:
                 self._photo.paste(new)
                 return
@@ -621,7 +621,7 @@ def sweep(canvas: tk.Canvas, ms: int = SWEEP_MS, again: Callable[[], bool] = lam
 
     def step(q: float) -> None:
         x = round(-wide + (width + wide) * (1 - (1 - q) ** (1 / 3)))  # tween bremst ab, das Licht nicht
-        if x - at[0] >= 6 or q >= 1:  # höchstens rund 45 Bilder je Sekunde: der Import braucht die Rechenzeit
+        if x != at[0]:
             at[0] = x
             canvas.coords(item, x, 0)
 
@@ -707,7 +707,7 @@ class Emblem:
 
         def step(q: float) -> None:
             even = 1 - (1 - q) ** (1 / 3)
-            state = {"good": (round(q * 12) / 12, 0),
+            state = {"good": (q, 0),
                      "bell": (1, round(15 * _swing(even)) if q < 1 else 0)}.get(kind, (1, 0))
             if state != last[0]:
                 last[0] = state

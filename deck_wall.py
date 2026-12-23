@@ -598,8 +598,8 @@ class Kpi(tk.Canvas):
     def _draw(self) -> None:
         self.delete("all")
         s, pad = self.s, int(8 * self.s)
-        fill = HIGHLIGHT if self.on else motion.mix(BG, PANEL, round(self._glow * 4) / 4)
-        border = TEXT if self.on else motion.mix(TRACK, EDGE, round(self._glow * 4) / 4)
+        fill = HIGHLIGHT if self.on else motion.mix(BG, PANEL, self._glow)
+        border = TEXT if self.on else motion.mix(TRACK, EDGE, self._glow)
         self.config(bg=self._background)
         self._image = shared_body(self, self.w, self.h, RADIUS_BIG, fill, border, self._background)
         self.create_image(0, 0, image=self._image, anchor="nw")

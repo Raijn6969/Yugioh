@@ -25,7 +25,7 @@ else:
 
 
 def set_rate(value) -> str:
-    """Zielwert für alle Fenster. Auto folgt dem Bildschirm bis höchstens 120 Hz."""
+    """Zielwert für alle Fenster. Auto folgt dem Bildschirm bis höchstens 144 Hz."""
     global _rate
     _rate = str(value) if str(value) in RATES else "auto"
     return _rate
@@ -38,10 +38,10 @@ def _auto_hz(widget):
             device = win32api.GetMonitorInfo(monitor)["Device"]
             hz = win32api.EnumDisplaySettings(device, -1).DisplayFrequency
             if hz > 1:
-                return min(120, hz)
+                return min(144, hz)
         except (win32api.error, tk.TclError):
             pass
-    return 120
+    return 144
 
 
 QUICK, STANDARD, SLOW = 120, 200, 320  # ms: Knopf/Hover, Marken und Ansichten, Balken und Karten
@@ -89,7 +89,7 @@ class _Clock:
         self.running = {}
         self.job = None
         self.ticking = self.precise = False
-        self.auto = 120
+        self.auto = 144
         self.refresh_at = 0
         root.bind("<Destroy>", self._destroy, add="+")
         _clocks.add(self)

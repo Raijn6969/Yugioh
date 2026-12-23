@@ -17,8 +17,8 @@ from window_style import (EDGE, MUTED, PANEL, PRIMARY_END, RADIUS, ROLES, SIZE_S
                           icon_font, shared_font)
 
 SUPERSAMPLE = 4  # Zeichen-Vergrößerung für glatte Rundungen
-SHARED_MAX = 400  # so viele verschiedene Körper (Größe/Farbe) hält der gemeinsame Zwischenspeicher je Fenster-Wurzel
-FADE_STEPS = 4   # Zwischenfarben beim Überblenden (jede ist ein Bild im gemeinsamen Speicher)
+SHARED_MAX = 1200  # so viele verschiedene Körper (Größe/Farbe) hält der gemeinsame Zwischenspeicher je Fenster-Wurzel
+FADE_STEPS = 18  # Zwischenfarben beim Überblenden: je Bild bei 144 Hz eine (jede ist ein Bild im gemeinsamen Speicher)
 
 
 def _shade(hex_color: str, factor: float) -> str:
