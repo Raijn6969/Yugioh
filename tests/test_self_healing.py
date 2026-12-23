@@ -418,7 +418,7 @@ class BrokenDatabaseTest(unittest.TestCase):
     def test_overlay_tells_the_user_once_with_the_backup_date(self):
         import Overlay
         fake = mock.Mock()
-        fake._md_in_front.return_value = False
+        fake._dialog_blocked.return_value = False
         with mock.patch.object(Overlay, "show_message") as show:
             Overlay.MasterDuelImporter._show_db_recovered(fake, r"C:\x\md_card_stats.db.defekt-1", "2026-10-15")
         title, text = show.call_args.args[1:3]
