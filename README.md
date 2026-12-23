@@ -88,6 +88,10 @@ newer version exists, the notice offers to install it (it usually fixes this). I
 the layout of the game's metadata file changed, the importer finds the names on its own
 and remembers where they are (`md_memory_layout.json`), so no update is needed.
 
+If you start the importer while Master Duel has already been running for a while, a duel
+might be in progress. "Read memory" then connects only once the deck editor is on screen;
+duels are recorded from that moment on.
+
 Only one importer can run at a time. A short note "MD-Importer <version> läuft jetzt."
 appears above the taskbar for 5 seconds once per Master Duel start: right away if the
 game is already running, otherwise about 15 seconds after the game starts (so it isn't

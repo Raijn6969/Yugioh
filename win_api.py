@@ -8,6 +8,7 @@ Einstellungen von pyautogui & Co. auf ctypes.windll unberührt bleiben).
 """
 
 import ctypes
+import time
 from ctypes import wintypes
 from typing import Optional, Tuple
 
@@ -66,6 +67,8 @@ _ReleaseDC = _sig(_user32.ReleaseDC, [wintypes.HWND, wintypes.HDC], ctypes.c_int
 _GetPixel = _sig(_gdi32.GetPixel, [wintypes.HDC, ctypes.c_int, ctypes.c_int], wintypes.DWORD)
 _OpenProcess = _sig(_kernel32.OpenProcess, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE)
 _CloseHandle = _sig(_kernel32.CloseHandle, [wintypes.HANDLE], wintypes.BOOL)
+_GetProcessTimes = _sig(_kernel32.GetProcessTimes, [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4,
+                        wintypes.BOOL)
 _QueryFullProcessImageNameW = _sig(
     _kernel32.QueryFullProcessImageNameW,
     [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)], wintypes.BOOL)
@@ -267,3 +270,18 @@ def process_image_name(pid: int) -> Optional[str]:
         return None
     finally:
         _CloseHandle(handle)  # genau einmal schließen
+
+
+def process_age(pid: int) -> Optional[float]:
+    """Seit wie vielen Sekunden läuft der Prozess? None falls nicht abfragbar."""
+    handle = _OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return None
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]  # Start, Ende, Kernel, Benutzer
+        if not _GetProcessTimes(handle, *map(ctypes.byref, times)):
+            return None
+        started = (times[0].dwHighDateTime << 32 | times[0].dwLowDateTime) / 1e7 - 11644473600  # ab 1601 → ab 1970
+        return time.time() - started
+    finally:
+        _CloseHandle(handle)

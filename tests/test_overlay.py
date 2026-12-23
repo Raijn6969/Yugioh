@@ -605,6 +605,15 @@ class OverlayTest(unittest.TestCase):
         app._repair_check = lambda text: app._run_on_ui(app._offer_repair, None, text)
         return root, app
 
+    def test_closing_outside_a_duel_is_remembered_for_the_restart(self):
+        for views, remembered in ((["HomeViewController"], True), (["HomeViewController", "DuelClient"], False)):
+            root, app = self.memory_app()
+            app.match_watch._views = views
+            with mock.patch.object(Overlay.md_memory, "is_ready", return_value=True), \
+                    mock.patch.object(Overlay.md_memory, "master_duel_pid", return_value=4711):
+                self.apps.pop().close()
+            self.assertEqual(Overlay.NO_DUEL_KEY in app.config, remembered)
+
     def test_memory_outage_looks_for_an_update_and_offers_it(self):
         root, app = self.memory_app()
         from types import SimpleNamespace
@@ -671,6 +680,7 @@ class OverlayTest(unittest.TestCase):
 
     def test_failed_preloads_open_the_popup_exactly_once(self):
         root, app = self.memory_app()
+        app._no_duel_until = float("inf")
         with mock.patch.object(Overlay, "ask_choice", return_value=None) as ask, \
                  mock.patch.object(Overlay.md_memory, "is_ready", return_value=False), \
                  mock.patch.object(Overlay.md_memory, "preload_failures", return_value=Overlay.MEMORY_WARN_AFTER), \
@@ -1041,6 +1051,9 @@ class DarkDialogTest(unittest.TestCase):
                 mock.patch.object(Overlay.md_memory, "master_duel_pid", return_value=4711), \
                 mock.patch.object(Overlay.md_memory, "preload") as preload:
             app = Overlay.MasterDuelImporter(tk.Toplevel(self.root))
+            app._preload_memory()  # vielleicht läuft ein Duell: Speicher in Ruhe lassen
+            self.assertIsNone(app._memory_thread)
+            app._no_duel_until = float("inf")
             app._preload_memory()
             app._memory_thread.join(2)
             app._preload_memory()  # kurz danach: kein zweiter Versuch (erst nach MEMORY_RETRY)
@@ -1648,7 +1661,7 @@ class MemoryRetryBackoffTest(unittest.TestCase):
     def attempts(self, failures, pid=4711, app=None):
         from types import SimpleNamespace
         app = app or SimpleNamespace(_memory_thread=None, _memory_preload_at=time.monotonic(), _memory_warned=True,
-                                     _memory_pid=pid)
+                                     _memory_pid=pid, _duel_ruled_out=lambda: True)
         started = []
         with mock.patch.object(Overlay.md_memory, "is_ready", return_value=False), \
                 mock.patch.object(Overlay.md_memory, "master_duel_pid", return_value=pid), \
@@ -1675,9 +1688,41 @@ class MemoryRetryBackoffTest(unittest.TestCase):
     def test_new_game_process_starts_over(self):
         from types import SimpleNamespace
         app = SimpleNamespace(_memory_thread=None, _memory_preload_at=time.monotonic(), _memory_warned=True,
-                              _memory_pid=100)
+                              _memory_pid=100, _duel_ruled_out=lambda: True)
         self.assertEqual(list(self.attempts(9, pid=200, app=app)), [0, 700])  # sofort, trotz 9 Fehlversuchen
         self.reset.assert_called_once_with()
+
+
+class NoDuelTest(unittest.TestCase):
+    """Die Speicher-Verbindung wird nur aufgebaut, wenn sicher kein Duell läuft."""
+
+    def seconds(self, game, importer=1000.0, remembered=None):
+        from types import SimpleNamespace
+        app = SimpleNamespace(config={Overlay.NO_DUEL_KEY: remembered} if remembered else {})
+        with mock.patch.object(Overlay.win_api, "process_age",
+                               lambda pid: importer if pid == os.getpid() else game):
+            return Overlay.MasterDuelImporter._no_duel_for(app, 4711)
+
+    def test_how_long_no_duel_can_run(self):
+        self.assertEqual(self.seconds(game=5.0), Overlay.NO_DUEL_FRESH)      # nach dem Importer gestartet
+        self.assertEqual(self.seconds(game=500.0), Overlay.NO_DUEL_FRESH)    # … und erst jetzt vorne
+        self.assertEqual(self.seconds(game=20.0, importer=3.0), 40.0)        # kurz vor dem Importer
+        self.assertLess(self.seconds(game=3000.0, importer=3.0), 0)          # läuft schon länger
+        self.assertLess(self.seconds(game=None), 0)                          # nicht abfragbar
+
+    def test_restart_outside_a_duel_connects_again(self):
+        now = time.time()
+        self.assertAlmostEqual(self.seconds(3000.0, 3.0, [4711, now - 15]), 45.0, delta=1)
+        self.assertLess(self.seconds(3000.0, 3.0, [4711, now - 300]), 0)     # zu lange her
+        self.assertLess(self.seconds(3000.0, 3.0, [1234, now - 15]), 0)      # anderes Spiel
+
+    def test_deck_editor_on_screen_rules_a_duel_out(self):
+        from types import SimpleNamespace
+        for visible, paused, expected in ((True, False, True), (True, True, False), (False, False, False),
+                                          (None, False, False)):
+            app = SimpleNamespace(_no_duel_until=float("-inf"),
+                                  editor_watch=SimpleNamespace(visible=visible, paused=paused))
+            self.assertIs(Overlay.MasterDuelImporter._duel_ruled_out(app), expected)
 
 
 class MemoryWarningTest(unittest.TestCase):
@@ -1695,7 +1740,7 @@ class MemoryWarningTest(unittest.TestCase):
     def make_app(self):
         from types import SimpleNamespace
         app = SimpleNamespace(_memory_thread=None, _memory_preload_at=0.0, _memory_warned=False, _memory_pid=0,
-                              shown=[], tray=[])
+                              shown=[], tray=[], _duel_ruled_out=lambda: True)
         app._repair_check = lambda text: app.shown.append("popup")   # Update-Prüfung, dann der Hinweis
         app.update_status = lambda text, color: app.shown.append(text)
         app.tray = SimpleNamespace(notify=lambda text, title: app.shown.append("tray: " + text))

@@ -50,6 +50,8 @@ class WinApiTest(unittest.TestCase):
 
     def test_unknown_process(self):
         self.assertIsNone(win_api.process_image_name(0xFFFFFFF0))
+        self.assertTrue(0 < win_api.process_age(os.getpid()) < 86400)
+        self.assertIsNone(win_api.process_age(0xFFFFFFF0))
 
     def test_process_handle_closed_exactly_once(self):
         # Regression: vorher wurde das Handle bei fremden Programmen doppelt geschlossen
