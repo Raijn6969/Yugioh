@@ -22,22 +22,21 @@ RADIUS = 6
 HOVER_BG = motion.mix(PANEL, HIGHLIGHT, 0.35)
 
 
-def _render_toggle(width: int, height: int, on: bool, background: str) -> Image.Image:
-    """Kleiner abgerundeter Schalter (an = grün, aus = grau), 4-fach geglättet auf `background`."""
+def _render_toggle(width: int, height: int, pos: float, background: str) -> Image.Image:
+    """Kleiner abgerundeter Schalter (0 = aus, grau … 1 = an, grün), 4-fach geglättet auf `background`."""
     s = SUPERSAMPLE
     image = Image.new("RGB", (width * s, height * s), background)
     draw = ImageDraw.Draw(image)
-    track = GOOD if on else HIGHLIGHT
-    border = GOOD if on else TRACK
+    track, border = motion.mix(HIGHLIGHT, GOOD, pos), motion.mix(TRACK, GOOD, pos)
     draw.rounded_rectangle([0, 0, width * s - 1, height * s - 1], radius=(height * s) // 2, fill=border)
     if track != border:
         draw.rounded_rectangle([s, s, width * s - 1 - s, height * s - 1 - s],
                                radius=max(0, (height * s) // 2 - s), fill=track)
     pad = max(2, round(height * 0.14))
     knob = height - 2 * pad
-    x = (width - pad - knob) if on else pad
-    knob_color = INK if on else MUTED
-    draw.rounded_rectangle([x * s, pad * s, (x + knob) * s - 1, (pad + knob) * s - 1],
+    x = round((pad + (width - 2 * pad - knob) * pos) * s)
+    knob_color = motion.mix(MUTED, INK, pos)
+    draw.rounded_rectangle([x, pad * s, x + knob * s - 1, (pad + knob) * s - 1],
                            radius=(knob * s) // 2, fill=knob_color)
     return image.resize((width, height), Image.LANCZOS)
 
@@ -232,36 +231,52 @@ class DarkMenu:
 
         text_id = row.create_text(pad_x + left_w, height // 2, text=item["label"], anchor="w", font=text_font, fill=fg)
 
-        def toggle_image(background: str) -> ImageTk.PhotoImage:
-            on = bool(item["variable"].get())
-            return self._photo(("toggle", toggle_w, toggle_h, on, background),
-                               lambda: _render_toggle(toggle_w, toggle_h, on, background))
+        pos, ground, tween = float(item["variable"].get()) if is_toggle else 0.0, idle_fill or BG, None
+
+        def toggle_image() -> ImageTk.PhotoImage:
+            step = round(pos * 16) / 16  # wenige Stufen, jede ist ein Bild
+            return self._photo(("toggle", toggle_w, toggle_h, step, ground),
+                               lambda: _render_toggle(toggle_w, toggle_h, step, ground))
 
         toggle_id = None
         if is_toggle:
             tx, ty = width - pad_x - toggle_w, (height - toggle_h) // 2
-            toggle_id = row.create_image(tx, ty, image=toggle_image(idle_fill or BG), anchor="nw")
+            toggle_id = row.create_image(tx, ty, image=toggle_image(), anchor="nw")
 
         def on_enter(_event):
+            nonlocal ground
             row.itemconfigure(hover_bg, state="normal")
             row.itemconfigure(text_id, fill=hover_fg)
             if icon_id is not None:
                 row.itemconfigure(icon_id, fill=hover_icon_fg)
             if toggle_id is not None:
-                row.itemconfigure(toggle_id, image=toggle_image(hover_color))
+                ground = hover_color
+                row.itemconfigure(toggle_id, image=toggle_image())
 
         def on_leave(_event):
+            nonlocal ground
             row.itemconfigure(hover_bg, state="hidden")
             row.itemconfigure(text_id, fill=fg)
             if icon_id is not None:
                 row.itemconfigure(icon_id, fill=icon_fg)
             if toggle_id is not None:
-                row.itemconfigure(toggle_id, image=toggle_image(idle_fill or BG))
+                ground = idle_fill or BG
+                row.itemconfigure(toggle_id, image=toggle_image())
 
         def on_click(_event):
+            nonlocal tween
             self.invoke(index)
-            if toggle_id is not None and self.is_open:
-                row.itemconfigure(toggle_id, image=toggle_image(hover_color))
+            if toggle_id is None or not self.is_open:
+                return
+            start, end = pos, float(item["variable"].get())
+
+            def step(q: float) -> None:
+                nonlocal pos
+                pos = start + (end - start) * q
+                row.itemconfigure(toggle_id, image=toggle_image())
+            if tween is not None:
+                tween.cancel()
+            tween = motion.tween(row, motion.STANDARD, step)
 
         row.bind("<Enter>", on_enter)
         row.bind("<Leave>", on_leave)

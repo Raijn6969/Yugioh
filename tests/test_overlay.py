@@ -1336,14 +1336,29 @@ class DarkMenuTest(unittest.TestCase):
                 row.event_generate("<ButtonRelease-1>")
                 self.assertTrue(icon._menu.is_open)
                 self.assertEqual((state["on"], icon._menu.items[index]["variable"].get()), (wanted, wanted))
+                frames = set()
+                for _ in range(30):  # gleitet hinüber: mehrere Zwischenbilder, dann Ruhe
+                    self.root.update()
+                    frames.add(row.itemcget(switch, "image"))
+                    time.sleep(0.01)
+                self.assertGreater(len(frames), 3)
                 images.append(row.itemcget(switch, "image"))
             self.assertNotEqual(*images)
             row.event_generate("<Leave>")
             off = row.itemcget(switch, "image")
             error.append("gesperrt")  # Registry lehnt ab → der Schalter bleibt, wo er war
             row.event_generate("<ButtonRelease-1>")
+            self.root.update()
             row.event_generate("<Leave>")
             self.assertEqual(row.itemcget(switch, "image"), off)
+            error.clear()
+            row.event_generate("<ButtonRelease-1>")
+            icon._menu.close()  # mitten in der Bewegung geschlossen → kein Fehler
+            with mock.patch.object(self.root, "report_callback_exception") as failed:
+                for _ in range(5):
+                    self.root.update()
+                    time.sleep(0.01)
+            failed.assert_not_called()
         icon.stop()
 
     def test_tray_menu_content_and_actions(self):
