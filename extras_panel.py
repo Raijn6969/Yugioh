@@ -33,6 +33,7 @@ import artwork
 import autostart
 import card_images
 import md_layout
+import glow
 import motion
 import win_api
 import starter_guides
@@ -46,7 +47,7 @@ from hover_card import HoverCard, HoverContent, HoverRow
 from options_view import OptionsView
 from rounded_button import RoundedButton, icon_button
 from ui_parts import EDGE_PAD, Meter, Rail, Segment, Skeleton, Strip, add_tip
-from window_style import (BAD, BG, FRAME_COLORS, GOOD, HAND, INFO, MUTED, RAIL, SIZE_HEAD, SIZE_NUM, SIZE_SMALL,
+from window_style import (BAD, BG, COLOR_NAMES, COLORS, COLORS_KEY, FRAME_COLORS, GOOD, HAND, INFO, MUTED, RAIL, SIZE_HEAD, SIZE_NUM, SIZE_SMALL,
                           SIZE_TEXT, SIZE_TITLE,
                           TEXT, WARN, allow_typing, apply_frame, font, no_activate, set_alpha)
 
@@ -105,7 +106,8 @@ class ExtrasPanel:
                  on_side_swap: Optional[Callable[[List[str], str], None]] = None,
                  on_auto_calibrate: Optional[Callable[[], None]] = None,
                  on_calibrate_manual: Optional[Callable[[], None]] = None, has_tray: bool = False,
-                 on_check_update: Optional[Callable[[], None]] = None, image_folder: str = card_images.FOLDER):
+                 on_check_update: Optional[Callable[[], None]] = None,
+                 on_restart: Optional[Callable[[], None]] = None, image_folder: str = card_images.FOLDER):
         self.master = master
         self.image_folder = image_folder
         self.has_tray = has_tray  # ohne Tray-Icon beendet das ✕ immer (Option nicht anbieten)
@@ -122,6 +124,7 @@ class ExtrasPanel:
         self.on_auto_calibrate = on_auto_calibrate      # Optionen: Kalibrierung automatisch
         self.on_calibrate_manual = on_calibrate_manual  # Optionen: Kalibrierungs-Assistent
         self.on_check_update = on_check_update          # Optionen: jetzt nach einem Update suchen
+        self.on_restart = on_restart                    # Optionen: neue Farben übernehmen
         self.s = scale = max(1.0, master.winfo_screenheight() / 1080.0)
         self.font = font(SIZE_TEXT, scale)
         self.font_bold = font(SIZE_TEXT, scale, bold=True)
@@ -180,6 +183,8 @@ class ExtrasPanel:
         self.hover_scan_enabled = tk.BooleanVar(master=self.win, value=bool(self.settings.get(HOVER_SCAN_KEY, True)))
         self.read_method = tk.StringVar(master=self.win, value=self.settings.get(READ_METHOD_KEY, "ocr"))
         self.speed = tk.StringVar(master=self.win, value=self.settings.get(SPEED_KEY, "normal"))
+        colors = self.settings.get(COLORS_KEY)
+        self.colors = tk.StringVar(master=self.win, value=colors if colors in list(COLOR_NAMES) else "standard")
         self.close_to_tray = tk.BooleanVar(master=self.win, value=bool(self.settings.get(CLOSE_TO_TRAY_KEY, False)))
         self.update_after_duel = tk.BooleanVar(master=self.win,
                                                value=bool(self.settings.get(UPDATE_AFTER_DUEL_KEY, False)))
@@ -210,7 +215,7 @@ class ExtrasPanel:
         self._pad = pad
         # Kopf über die ganze Breite: Deckfarbe und Kartenbilder, darauf Titel und Knöpfe
         self.head = artwork.Banner(self.win, s, HEAD, width=int(MIN_WIDTH * s) - left, folder=self.image_folder,
-                                   on_colors=self.rail.set_accent, loads=False)
+                                   on_colors=self._on_head_colors, loads=False)
         self.head.place(x=left, y=0, relwidth=1, width=-left)
         self.close_btn = icon_button(self.head, "\uE8BB", self.close, s, role="danger", size=SIZE_SMALL - 1)
         add_tip(self.close_btn, "Schließen", s)
@@ -277,6 +282,10 @@ class ExtrasPanel:
                         self.animation_rate, command=self._on_rate_changed, caption="Bildrate", icon="\uE7F4")
         menu.add_buttons([("Starter online laden", self.load_guides, "\uEBD3")])
         menu.add_section("Programm", tint=FRAME_COLORS["monster"])
+        menu.add_choice([(label, key) for key, label in COLOR_NAMES.items()], self.colors,
+                        command=self._on_colors_changed, caption="Farben", icon="\uE790")
+        menu.add_buttons([("Neu starten und Farben übernehmen", lambda: self.on_restart(), "\uE72C")],
+                         visible=lambda: self.on_restart is not None and self.colors.get() != COLORS)
         menu.add_toggles([("✕ versteckt im Tray", self.close_to_tray, "\uED1A", "sonst beendet ✕ das Programm")],
                          command=self._on_close_to_tray_changed, visible=lambda: self.has_tray)
         menu.add_toggles([("Mit Windows starten", self.autostart, "\uE770")], command=self._on_autostart_changed)
@@ -496,6 +505,16 @@ class ExtrasPanel:
     def _on_rate_changed(self) -> None:
         self.settings[motion.RATE_KEY] = motion.set_rate(self.animation_rate.get())
         self.save_settings()
+
+    def _on_colors_changed(self) -> None:
+        self.settings[COLORS_KEY] = self.colors.get()
+        self.save_settings()
+        self.options_view.rebuild()  # der Neustart steht nur da, solange er etwas ändert
+
+    def _on_head_colors(self, colors: tuple) -> None:
+        self.rail.set_accent(colors)
+        if glow.ON:
+            self.options_view.set_light(colors[0])
 
     def _on_option_changed(self) -> None:
         second_changed = self.show_second.get() != self.settings.get(SHOW_SECOND_KEY, False)

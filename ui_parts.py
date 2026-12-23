@@ -9,6 +9,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw, ImageTk
 
+import glow
 import motion
 from dark_scrollbar import DarkScrollbar, bind_wheel
 from rounded_button import SUPERSAMPLE, shared_body
@@ -258,6 +259,8 @@ class Meter(tk.Canvas):
     def __init__(self, master: tk.Misc, color: str = TEXT, height: int = 7, width: int = 60, value: float = 0.0):
         super().__init__(master, width=width, height=height, bg=TRACK, highlightthickness=0, bd=0)
         self.value = self._shown = value
+        self.tint = ""          # leuchtende Paletten: Balken mit Farbübergang in dieser Farbe
+        self._light = None
         self._tween = None
         self._bar = self.create_rectangle(0, 0, 0, height, fill=color, width=0)
         self.bind("<Configure>", lambda e: self._draw())
@@ -281,6 +284,10 @@ class Meter(tk.Canvas):
         # Alles über 0 bleibt als schmaler Strich sichtbar
         filled = max(2, round(width * self._shown)) if self._shown > 0.001 else 0
         self.coords(self._bar, 0, 0, filled, self.winfo_reqheight())
+        self.delete("light")
+        if glow.ON and self.tint:  # das helle Ende sitzt immer an der Spitze, links schneidet der Rand ab
+            self._light = ImageTk.PhotoImage(glow.ramp((width, self.winfo_reqheight()), self.tint, TRACK), master=self)
+            self.create_image(filled, 0, image=self._light, anchor="ne", tags="light")
 
 
 # ── Symbolleiste links ──
@@ -533,7 +540,12 @@ class Rail(tk.Canvas):
         side = int(6 * s)
         top, bottom = self._mark
         height = max(4, round(bottom - top))
-        self._images["mark"] = shared_body(self, self._pill_width(), height, RADIUS_BIG, self._active_fill, self._active_fill, RAIL)
+        if glow.ON:
+            self._images["mark"] = ImageTk.PhotoImage(
+                glow.tile((self._pill_width(), height), RADIUS_BIG, self._accent, RAIL), master=self)
+        else:
+            self._images["mark"] = shared_body(self, self._pill_width(), height, RADIUS_BIG, self._active_fill,
+                                               self._active_fill, RAIL)
         self.itemconfigure("mark", image=self._images["mark"], state=tk.NORMAL)
         self.coords("mark", side, round(top))
         bar_w = max(3, round(3 * s))

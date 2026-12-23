@@ -17,6 +17,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps, ImageTk
 
 import card_images
+import glow
 import motion
 from debug_log import dlog
 from window_style import BAD, BG, EDGE, GOOD, PANEL, SIZE_SMALL, SIZE_TEXT, TEXT, WARN, font, show_tip
@@ -69,6 +70,8 @@ def fitted(code: str, size: Tuple[int, int], folder: str = card_images.FOLDER) -
 
 def deck_color(codes: Sequence[str], folder: str = card_images.FOLDER) -> Tuple[str, str]:
     """(hell, dunkel): der Farbton, der diese Bilder von anderen Karten unterscheidet; die erste Karte zählt mehr."""
+    if glow.PINK:
+        return glow.PINK
     key = (folder, *codes)
     if key in _colors:
         return _colors[key]
@@ -165,7 +168,13 @@ def paint(look: Look, width: int, scale: float, folder: str = card_images.FOLDER
     """(Bild, (helle, dunkle Deckfarbe), linke Kante der Streifen)"""
     colors = deck_color(look.codes, folder)
     height, band = int(look.height * scale), min(width, int(look.band * scale))
-    image = gradient((width, height), *(look.ground or (colors[1], BG)), look.vertical)
+    if glow.ON and not look.ground:  # Licht hinter der linken Kante der Streifen, ohne Streifen rechts außerhalb
+        x = width - band * (1 - sum(look.fade) / 2) if look.pictures and look.codes else width * 1.04
+        near = max(46 * scale, height * .42)
+        image = glow.spots((width, height), colors[0], BG, (
+            (x, height * .3, width * .16, near, .86), (x - width * .1, 0, width * .42, near * 1.4, .4))).copy()
+    else:
+        image = gradient((width, height), *(look.ground or (colors[1], BG)), look.vertical)
     edge = width
     if look.pictures and look.codes:
         row = strips(look.codes, (band, height), int(look.strip * scale), 24 * scale, look.fade, folder)

@@ -17,6 +17,7 @@ from PIL import Image, ImageTk
 
 import artwork
 import card_images
+import glow
 import md_layout
 import motion
 from card_db import CardMatch
@@ -213,7 +214,12 @@ class DeckRow(tk.Canvas):
         height = int(ROW_OPEN * s)
         self._rate_items: List[tuple] = []
         if self.selected:
-            ground = artwork.gradient((width, height), self.colors[1], BG, vertical=False)
+            if glow.ON:
+                ground = glow.spots((width, height), self.colors[0], BG, (
+                    (0, height / 2, width * .07, height * .8, .5), (0, height / 2, width * .6, height * .95, .36)))
+            else:
+                ground = artwork.gradient((width, height), self.colors[1], BG, vertical=False)
+            self._ground_picture = ground
             self._ground = ImageTk.PhotoImage(ground, master=self)
             self.create_image(0, 0, image=self._ground, anchor="nw")
         self.create_image(width, 0, anchor="ne", tags="band")
@@ -258,8 +264,10 @@ class DeckRow(tk.Canvas):
     def _settle(self) -> None:
         """Ecken der Knöpfe an den Verlauf anpassen."""
         for button in self.buttons:
-            share = (button.winfo_x() + button.winfo_reqwidth() / 2) / max(1, self._width)
-            button.set_background(motion.mix(self.colors[1], BG, min(1.0, share)))
+            spot = (button.winfo_x() + button.winfo_reqwidth() // 2, button.winfo_y() + button.winfo_reqheight() // 2)
+            picture = self._ground_picture
+            button.set_background("#%02x%02x%02x" % picture.getpixel(
+                tuple(min(v, limit - 1) for v, limit in zip(spot, picture.size))))
 
     def texts(self) -> List[str]:
         """Alle Texte der Zeile (für Tests)."""

@@ -17,7 +17,7 @@ import motion
 import win_api
 from rounded_button import render_body
 from ui_parts import HOVER, IDLE, PRESSED, Toggle, clickable, toggle_size
-from window_style import (BG, EDGE, GOOD, HIGHLIGHT, INK, LINE, MUTED, PANEL, SIZE_HEAD, SIZE_SMALL, SIZE_TEXT,
+from window_style import (BG, EDGE, GOOD, HIGHLIGHT, LINE, MUTED, PANEL, ROLES, SIZE_HEAD, SIZE_SMALL, SIZE_TEXT,
                           SIZE_TITLE, TEXT, ClickOutside, apply_frame, font as window_font, icon_font, no_activate,
                           set_alpha, slide_in)
 
@@ -28,8 +28,9 @@ HOVER_BG = motion.mix(PANEL, HIGHLIGHT, 0.35)
 def _button_colors(item: dict, state: int) -> Tuple[str, str, str, str, str]:
     """(Symbolfeld, Symbol, Fläche, Rand, Schrift) eines Knopfes: in Ruhe gedämpft, erst unter der Maus kräftiger."""
     if item.get("primary"):
-        fill = TEXT if state == IDLE else "#ffffff"
-        return fill, INK, fill, fill, INK
+        idle, ink, _, hover = ROLES["primary"]
+        fill = idle if state == IDLE else hover
+        return fill, ink, fill, fill, ink
     tint = item["tint"]
     if state == IDLE:
         return motion.mix(BG, tint, 0.38), motion.mix(tint, "#ffffff", 0.45), PANEL, EDGE, TEXT

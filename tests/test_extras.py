@@ -1412,7 +1412,8 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertEqual(set(view.toggles), {"Hover-Scan", "Chancen für den 2. Zug", "Animation", "Mit Windows starten"})
         self.assertEqual(set(view.buttons), {"Starter online laden", "Automatisch", "Von Hand"})
         self.assertEqual(set(view.choices), {"Speicher lesen", "Texterkennung", "Schnell", "Normal", "Langsam",
-                                             "Auto", "60 Hz", "90 Hz", "120 Hz", "144 Hz"})
+                                             "Auto", "60 Hz", "90 Hz", "120 Hz", "144 Hz", "Standard", "Plasma-Pink",
+                                             "Glut"})
         self.addCleanup(motion.set_rate, "auto")
         view.choices["120 Hz"].invoke("120")
         self.assertEqual(self.panel.settings[motion.RATE_KEY], "120")
@@ -1436,6 +1437,21 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertEqual({w.total for w in view.buttons.values()} & {row.total}, {row.total})  # gemeinsame Fläche
         self.open("Deck")
         self.assertFalse(view.is_open)
+
+    def test_choosing_colors_is_saved_and_offers_the_restart(self):
+        saved, restarts = [], []
+        self.panel.save_settings = lambda: saved.append(dict(self.panel.settings))
+        self.panel.on_restart = lambda: restarts.append(True)
+        self.open("Optionen")
+        view, label = self.panel.options_view, "Neu starten und Farben übernehmen"
+        self.assertNotIn(label, view.buttons)
+        view.choices["Glut"].invoke("glut")
+        self.assertEqual(saved[-1]["COLORS"], "glut")
+        self.assertTrue(view.is_open)
+        view.invoke(label)
+        self.assertEqual(restarts, [True])
+        view.choices["Standard"].invoke("standard")   # die Farben, die gerade laufen: nichts zu übernehmen
+        self.assertNotIn(label, view.buttons)
 
     def test_second_click_on_options_returns_to_the_view_before(self):
         panel = self.panel

@@ -13,7 +13,7 @@ import tkinter as tk
 from PIL import Image, ImageDraw, ImageTk
 
 import motion
-from window_style import (EDGE, MUTED, PANEL, RADIUS, ROLES, SIZE_SMALL, SIZE_TEXT, TEXT, font as window_font,
+from window_style import (EDGE, MUTED, PANEL, PRIMARY_END, RADIUS, ROLES, SIZE_SMALL, SIZE_TEXT, TEXT, font as window_font,
                           icon_font, shared_font)
 
 SUPERSAMPLE = 4  # Zeichen-Vergrößerung für glatte Rundungen
@@ -32,9 +32,9 @@ def _shade(hex_color: str, factor: float) -> str:
 
 
 def render_body(width: int, height: int, radius: int, fill: str, border: str, background: str,
-                inset: int = 0) -> Image.Image:
+                inset: int = 0, end: str = "") -> Image.Image:
     """Abgerundetes Rechteck mit 1-px-Rand, geglättet, auf dem Hintergrund des Fensters. inset: ringsum so viele
-    Pixel kleiner (gedrückter Knopf)."""
+    Pixel kleiner (gedrückter Knopf). end: Farbe, in die die Füllung nach rechts ausläuft."""
     s = SUPERSAMPLE
     image = Image.new("RGB", (width * s, height * s), background)
     draw = ImageDraw.Draw(image)
@@ -44,14 +44,22 @@ def render_body(width: int, height: int, radius: int, fill: str, border: str, ba
         o += s
         draw.rounded_rectangle([o, o, width * s - 1 - o, height * s - 1 - o], radius=max(0, (radius - 1) * s),
                                fill=fill)
-    return image.resize((width, height), Image.LANCZOS)
+    image = image.resize((width, height), Image.LANCZOS)
+    if end:
+        fade = Image.linear_gradient("L").rotate(90).resize((width, height))
+        inner = Image.new("L", (width, height))
+        ImageDraw.Draw(inner).rounded_rectangle([inset + 1, inset + 1, width - 2 - inset, height - 2 - inset],
+                                                max(0, radius - 1), fill=255)
+        image.paste(Image.composite(Image.new("RGB", image.size, end), Image.new("RGB", image.size, fill), fade),
+                    (0, 0), inner)
+    return image
 
 
 def shared_body(widget: tk.Misc, width: int, height: int, radius: int, fill: str, border: str, background: str,
-                inset: int = 0) -> ImageTk.PhotoImage:
+                inset: int = 0, end: str = "") -> ImageTk.PhotoImage:
     """render_body als Tk-Bild; gleich aussehende Flächen teilen sich eines. Der Aufrufer hält den Verweis."""
     shared = widget._root().__dict__.setdefault("_rounded_bodies", {})
-    key = (width, height, radius, fill, border, background, inset)
+    key = (width, height, radius, fill, border, background, inset, end)
     if key not in shared:
         if len(shared) >= SHARED_MAX:
             shared.clear()
@@ -72,6 +80,7 @@ class RoundedButton(tk.Label):
         self._opts = {"text": text, "fill": bg, "fg": fg, "border": border, "hover": hover, "command": command,
                       "menu": menu, "state": "normal"}
         self._quiet = role == "quiet"  # ohne Rand; Füllung in Ruhe = Hintergrund des Elternfensters
+        self._end = PRIMARY_END if role == "primary" else ""
         self._padx, self._pady, self._radius, self._min_width = padx, pady, radius, min_width
         self._hover = self._pressed = False
         self._glow = 0.0       # 0 = Ruhefarbe, 1 = Farbe unter der Maus
@@ -95,6 +104,7 @@ class RoundedButton(tk.Label):
             if key == "role":
                 role = kw.pop(key)
                 self._quiet = role == "quiet"
+                self._end = PRIMARY_END if role == "primary" else ""
                 (self._opts["fill"], self._opts["fg"], self._opts["border"], self._opts["hover"]) = ROLES[role]
             elif key in ("bg", "background"):
                 self._opts["fill"] = kw.pop(key)
@@ -165,7 +175,7 @@ class RoundedButton(tk.Label):
             self._size_key = key
         width, height = self._size
         self._image = shared_body(self, width, height, self._radius, fill, border, self._background,
-                                  int(self._pressed))
+                                  int(self._pressed), self._end)
         super().configure(image=self._image, text=self._opts["text"], fg=fg,
                           width=width, height=height, cursor="arrow" if self._opts["state"] == "disabled" else "hand2")
 

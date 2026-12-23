@@ -23,7 +23,7 @@ FLASH_MS = 1100
 class StatusBar(artwork.Banner):
     def __init__(self, master: tk.Misc, scale: float, on_close: Callable[[], None]):
         super().__init__(master, scale, 1)
-        self.on_colors = lambda colors: self.meter.set(self.meter.value, colors[0])
+        self.on_colors = self._color_meter
         self.codes: tuple = ()
         self.share: Optional[float] = None    # Import: so viel vom Deckbild ist schon farbig (None = alles)
         self._alarm = self._finished = False
@@ -40,6 +40,10 @@ class StatusBar(artwork.Banner):
         self.close_btn = icon_button(self, "\uE8BB", on_close, scale, role="danger", size=SIZE_SMALL - 2)
         add_tip(self.close_btn, "Schließen", scale)
         self.put(self.close_btn, 6, 5, right=True)
+
+    def _color_meter(self, colors: tuple) -> None:
+        self.meter.tint = colors[0]
+        self.meter.set(self.meter.value, colors[0])
 
     # ── Knöpfe ──
     def row_width(self, buttons: Sequence[tk.Widget]) -> int:

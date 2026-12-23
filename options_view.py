@@ -15,6 +15,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw, ImageTk
 
+import glow
 import motion
 from rounded_button import SUPERSAMPLE, shared_body
 from ui_parts import HOVER, IDLE, ScrollFrame, Segment, Toggle, clickable
@@ -54,10 +55,11 @@ class Line(tk.Canvas):
     Zeichenfläche), sonst ein Pfeil."""
 
     def __init__(self, master: tk.Misc, scale: float, height: int, top: int, total: int, tint: str, icon: str,
-                 label: str, hint: str = "", command: Optional[Callable] = None):
+                 label: str, hint: str = "", command: Optional[Callable] = None, light: str = TEXT):
         super().__init__(master, height=height, bg=BG, highlightthickness=0, bd=0, cursor="hand2" if command else "")
         self.s, self.h, self.top, self.total, self.invoke = scale, height, top, total, command
         self.state, self.toggle = IDLE, None
+        self.light, self._glow = light, None    # leuchtende Paletten: Farbe, (Schlüssel, Bild der Fläche)
         s, mid, text_x = scale, height // 2, int(TEXT_X * scale)
         self.ground = self.create_image(0, -top, anchor="nw")
         self.mark = self.create_image(int(3 * s), int(3 * s), anchor="nw")
@@ -96,7 +98,7 @@ class Line(tk.Canvas):
             return
         fill = FILL if state == IDLE else HIGHLIGHT if state == HOVER else TRACK
         inset, radius = int(3 * s), int(6 * s)
-        body = shared_body(self, width, self.total, int(8 * s), FILL, BORDER, BG)
+        body = self._glowing(width) if glow.ON else shared_body(self, width, self.total, int(8 * s), FILL, BORDER, BG)
         mark = "" if state == IDLE else shared_body(self, width - 2 * inset, self.h - 2 * inset, radius, fill, fill,
                                                     FILL)
         self._images = body, mark
@@ -110,6 +112,12 @@ class Line(tk.Canvas):
         if self.arrow is not None:
             self.itemconfigure(self.arrow, fill=MUTED if state == IDLE else TEXT)
 
+    def _glowing(self, width: int) -> ImageTk.PhotoImage:
+        if self._glow is None or self._glow[0] != (width, self.light):
+            picture = glow.card((width, self.total), int(8 * self.s), FILL, BORDER, BG, self.light)
+            self._glow = (width, self.light), ImageTk.PhotoImage(picture, master=self)
+        return self._glow[1]
+
 
 class OptionsView:
     def __init__(self, scale: float = 1.0):
@@ -120,6 +128,8 @@ class OptionsView:
         self.buttons: Dict[str, Line] = {}           # Beschriftung → Zeile einer Aktion (solange offen)
         self.toggles: Dict[str, Toggle] = {}         # Beschriftung → Schalter
         self.choices: Dict[str, Segment] = {}        # Beschriftung → Umschalter, zu dem sie gehört
+        self.lines: List[Line] = []
+        self.light = TEXT                            # Farbe des Leuchtens (set_light)
 
     # ── Inhalt ──
     def add_section(self, title: str, hint: str = "", tint: str = TRACK) -> None:
@@ -138,9 +148,17 @@ class OptionsView:
         """An/Aus-Schalter untereinander: [(Beschriftung, Variable, Symbol[, Erklärung])]."""
         self.rows.append({"kind": "toggles", "items": list(toggles), "command": command, "visible": visible})
 
-    def add_buttons(self, actions: Sequence[Tuple[str, Callable, str]]) -> None:
+    def add_buttons(self, actions: Sequence[Tuple[str, Callable, str]],
+                    visible: Optional[Callable[[], bool]] = None) -> None:
         """Aktionen: [(Beschriftung, Funktion, Symbol)]."""
-        self.rows.append({"kind": "buttons", "items": list(actions)})
+        self.rows.append({"kind": "buttons", "items": list(actions), "visible": visible})
+
+    def set_light(self, color: str) -> None:
+        """Deckfarbe für leuchtende Paletten."""
+        self.light = color
+        for line in self.lines:
+            line.light = color
+            line.show(line.state)
 
     def invoke(self, label: str):
         """Wie ein Klick auf die Zeile oder den Knopf mit dieser Beschriftung."""
@@ -185,10 +203,10 @@ class OptionsView:
     def close(self) -> None:
         if self.is_open:
             self.win.destroy()
-        self.win, self.buttons, self.toggles, self.choices = None, {}, {}, {}
+        self.win, self.buttons, self.toggles, self.choices, self.lines = None, {}, {}, {}, []
 
     def _build(self) -> None:
-        self.buttons, self.toggles, self.choices = {}, {}, {}
+        self.buttons, self.toggles, self.choices, self.lines = {}, {}, {}, []
         self.scroll = ScrollFrame(self.win, self.s)
         self.scroll.pack(fill=tk.BOTH, expand=True)
         sections: List[Tuple[dict, List[tuple]]] = []  # Abschnitt → [(Zeile, Beschriftung, Symbol, Erklärung)]
@@ -217,7 +235,8 @@ class OptionsView:
         for (row, label, icon, hint), height in zip(entries, heights):
             kind = row["kind"]
             line = Line(body, s, height, top, sum(heights), section["tint"], icon, label, hint,
-                        None if kind == "choice" else lambda label=label: self.invoke(label))
+                        None if kind == "choice" else lambda label=label: self.invoke(label), self.light)
+            self.lines.append(line)
             top += height
             if kind == "choice":
                 self._add_segment(line, row)

@@ -13,6 +13,8 @@ import ctypes
 import os
 import sys
 
+os.environ.setdefault("MD_COLORS", "standard")  # nicht die Palette aus den Einstellungen des Spielers
+
 # Testfenster auf einem unsichtbaren Windows-Desktop: nichts ploppt auf, der echte Mauszeiger stört keine Tests
 if sys.platform == "win32" and not os.environ.get("MD_TEST_SHOW"):
     _user32 = ctypes.WinDLL("user32")

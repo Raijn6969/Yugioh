@@ -1496,7 +1496,7 @@ class MasterDuelImporter:
                                   on_side_swap=self.start_side_swap,
                                   on_auto_calibrate=self.start_auto_calibration,
                                   on_calibrate_manual=self.open_calibration, has_tray=self.tray is not None,
-                                  on_check_update=self.updates.check_now)
+                                  on_check_update=self.updates.check_now, on_restart=self.restart)
         if not (self._last_scan and self.extras.try_reuse(self._last_scan)):
             self._start_extras_scan()
 

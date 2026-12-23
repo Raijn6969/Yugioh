@@ -5,12 +5,15 @@ dünner heller Rand. Unter Windows 11 zeichnet Windows selbst
 es keine runden Ecken; dann zeichnet Tk einen gleichfarbigen 1-px-Rand.
 """
 
+import json
+import os
 import tkinter as tk
 import tkinter.font as tkfont
 from typing import Dict, Optional, Tuple
 
 import motion
 import win_api
+from app_paths import CONFIG_FILE
 
 # Gemeinsame Palette, Stil "Kartenwand": neutrales Anthrazit, damit die Kartenbilder die Farbe bringen.
 # Jede Farbe hat genau eine Bedeutung: Grün = Starter/Sieg, Blau = Handtrap, Rot = Niederlage/schlecht/Gegner,
@@ -31,6 +34,30 @@ BAD = "#ff8d80"         # Niederlage, schlecht, Gegner
 WARN = "#e9bd62"        # Hinweis, Favorit
 INFO = TEXT             # laufender Vorgang
 DANGER = "#c93a35"      # Schließen/Löschen unter der Maus (weiß darauf ≥ 4,5:1)
+# Wählbare Farbpaletten (Optionen → Farben): andere Hintergründe, dazu das Leuchten aus glow.py. Alle Module übernehmen
+# die Farben beim Laden, eine andere Palette gilt deshalb erst nach einem Neustart.
+COLORS_KEY = "COLORS"
+COLOR_NAMES = {"standard": "Standard", "plasma": "Plasma-Pink", "glut": "Glut"}
+_GROUNDS = {"plasma": dict(BG="#14040d", RAIL="#0c0207", PANEL="#270b1b", HIGHLIGHT="#3d142b", TRACK="#50263b",
+                           EDGE="#96627c", LINE="#30101f", MUTED="#bba5b0", INK="#14040d"),
+            "glut": dict(BG="#151117", RAIL="#0d0a0f", PANEL="#251e29", HIGHLIGHT="#372e3c", TRACK="#483e4e",
+                         EDGE="#83778c", LINE="#2a222f", MUTED="#aca4b1", INK="#0d0a0f")}
+
+
+def _saved_colors() -> str:
+    """Gewählte Palette aus den Einstellungen; MD_COLORS hat Vorrang (Tests, Bilder)."""
+    name = os.environ.get("MD_COLORS")
+    if not name:
+        try:
+            with open(CONFIG_FILE, encoding="utf-8") as f:
+                name = json.load(f).get(COLORS_KEY)
+        except (OSError, ValueError, AttributeError):  # noch keine oder beschädigte Einstellungen
+            pass
+    return name if isinstance(name, str) and name in COLOR_NAMES else "standard"
+
+
+COLORS = _saved_colors()
+globals().update(_GROUNDS.get(COLORS, {}))
 # Symbolfelder im Tray-Menü: nur zum Unterscheiden, ohne Bedeutung, immer mit BG gedämpft
 PINK, TEAL, ORANGE = "#c2608f", "#35a58a", "#d98a4e"
 # Rahmenfarben der Karten (Bildrand): Schlüssel = CardInfo.frame klein, Präfix genügt; sonst Monster
@@ -41,6 +68,9 @@ FRAME_COLORS = {"monster": "#c4733a", "spell": "#18897b", "trap": "#9c3f78", "fu
 ROLES = {"primary": (TEXT, INK, TEXT, "#ffffff"), "neutral": (PANEL, TEXT, EDGE, HIGHLIGHT),
          "active": (HIGHLIGHT, TEXT, TEXT, TRACK), "danger": (PANEL, TEXT, EDGE, DANGER),
          "quiet": (BG, MUTED, BG, DANGER)}
+PRIMARY_END = ""       # Hauptknopf läuft nach rechts in diese Farbe aus
+if COLORS == "plasma":
+    ROLES["primary"], PRIMARY_END = ("#e0005c", "#ffffff", "#ff5c9a", "#e6065f"), "#7d0039"
 
 # Schrift: Franklin Gothic Medium für Namen, Zahlen und Knöpfe, Segoe UI für Erklärungen – beide in jedem Windows.
 # Größen in pt bei 1080p (× Maßstab s); nur diese Stufen verwenden

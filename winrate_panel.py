@@ -189,7 +189,7 @@ class WinratePanel:
         self.coin_label = tk.Label(self.details, text="", fg=MUTED, bg=BG, font=self.font_small, anchor="w",
                                    justify=tk.LEFT, wraplength=int(450 * s), padx=0, bd=0)
         self.chart = TrendChart(self.details, s)
-        self.hero.on_colors = lambda colors: self.chart.set_color(colors[0])
+        self.hero.on_colors = lambda colors: (self.chart.set_color(colors[0]), self.bars.set_color(colors[0]))
         self.list_segment = Segment(self.details, self._list_names(), self.list_name, self._set_list, s)
         self.list_segment.pack(anchor="w", padx=edge, pady=(int(6 * s), int(2 * s)))
         self.area = ScrollFrame(self.details, s)

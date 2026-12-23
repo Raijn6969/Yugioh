@@ -10,6 +10,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 from PIL import Image, ImageTk
 
 import artwork
+import glow
 import motion
 from card_list import clip_lines
 from card_stats import MatchEntry, WinStats
@@ -353,6 +354,7 @@ class RateBars(tk.Frame):
         super().__init__(master, bg=BG)
         s = scale
         self.values = {}
+        self.color = TEXT
         for i, (key, caption) in enumerate(self.ROWS):
             self.columnconfigure(i % 2, weight=1, uniform="bar")
             cell = tk.Frame(self, bg=BG)
@@ -378,7 +380,16 @@ class RateBars(tk.Frame):
             color = TEXT if matches >= FEW_MATCHES else MUTED
             value.config(text=rate_text(wins, matches), fg=color)
             record.config(text=f"{wins}–{matches - wins}" if matches else "keine Matches")
+            meter.tint = self.color if color == TEXT else ""
             meter.set(wins / matches if matches else 0.0, color)
+
+    def set_color(self, color: str) -> None:
+        """Deckfarbe für leuchtende Paletten; Werte aus wenigen Matches bleiben grau."""
+        self.color = color
+        for _, _, meter in self.values.values():
+            if meter.tint:
+                meter.tint = color
+                meter.set(meter.value)
 
 
 def chart_range(rates: Sequence[float]) -> Tuple[float, float]:
@@ -399,6 +410,7 @@ class TrendChart(tk.Canvas):
         self.s = scale
         super().__init__(master, bg=BG, highlightthickness=0, bd=0, height=int(78 * scale))
         self.color = TEXT
+        self._glow = None
         self.points: List[tuple] = []
         self._tween = None
         self._part = 1.0
@@ -413,7 +425,7 @@ class TrendChart(tk.Canvas):
 
     def show(self, points: List[tuple], animate: bool = True) -> None:
         """points: [(Match, Winrate bis hierhin)]; animate: die Linie zeichnet sich von links nach rechts."""
-        self.points = points
+        self.points, self._glow = points, None
         self.low, self.high = chart_range([rate for _, rate in points])
         if self._tween is not None:
             self._tween.cancel()
@@ -443,14 +455,17 @@ class TrendChart(tk.Canvas):
         count = max(2, round(len(self.points) * self._part))
         coords = [v for i in range(min(count, len(self.points))) for v in self._xy(i, (left, top, w, h))]
         if len(coords) >= 4:
-            self.create_polygon(coords[0], top + h, *coords, coords[-2], top + h, fill=motion.mix(BG, self.color, .2),
-                                width=0)
+            if glow.ON:
+                self._draw_glow((left, top, w, h), coords[-2])
+            else:
+                self.create_polygon(coords[0], top + h, *coords, coords[-2], top + h,
+                                    fill=motion.mix(BG, self.color, .2), width=0)
         for i in range(3):  # zurückhaltendes Raster: oben, Mitte, unten
             y = top + h * i / 2
             value = self.high - (self.high - self.low) * i / 2
             self.create_line(left, y, left + w, y, fill=LINE)
             self.create_text(left - int(6 * s), y, text=f"{value * 100:.0f}", anchor="e", fill=MUTED, font=small)
-        if len(coords) >= 4:
+        if len(coords) >= 4 and not glow.ON:
             self.create_line(*coords, fill=self.color, width=2, capstyle=tk.ROUND, joinstyle=tk.ROUND)
         x, y = coords[-2:]
         r = int(3 * s)
@@ -458,6 +473,17 @@ class TrendChart(tk.Canvas):
         if self._part >= 1:
             self.create_text(x + int(9 * s), y, text=f"{self.points[-1][1] * 100:.0f} %", anchor="w", fill=TEXT,
                              font=font(SIZE_SMALL, s, bold=True))
+
+    def _draw_glow(self, geometry: tuple, end: float) -> None:
+        """Die ganze Kurve als ein Bild (nur einmal gerechnet); beim Hereinzeichnen verdeckt, was noch fehlt."""
+        size, key = (self.winfo_width(), int(self.cget("height"))), (self.color, geometry)
+        if self._glow is None or self._glow[0] != key:
+            line = [v for i in range(len(self.points)) for v in self._xy(i, geometry)]
+            picture = glow.chart(size, line, geometry[1] + geometry[3], self.color, BG)
+            self._glow = key, ImageTk.PhotoImage(picture, master=self)
+        self.create_image(0, 0, image=self._glow[1], anchor="nw")
+        if self._part < 1:
+            self.create_rectangle(end, 0, *size, fill=BG, width=0)
 
     def _on_motion(self, event) -> None:
         self.delete("hover")
