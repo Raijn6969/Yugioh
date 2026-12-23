@@ -13,10 +13,11 @@ from PIL import ImageTk
 
 import artwork
 import card_images
+import motion
 from dark_scrollbar import DarkScrollbar
 from rounded_button import RoundedButton
 from window_style import (SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, font as window_font, BAD, BG, GOOD, LINE, MUTED, PANEL, RAIL,
-                          TEXT, WARN, apply_frame, no_activate)
+                          TEXT, WARN, apply_frame, no_activate, set_alpha, slide_in)
 import win_api
 
 
@@ -31,6 +32,7 @@ MAX_LIST_LINES = 10  # Längere Listen bekommen eine Scrollleiste
 CARD = (42, 61)      # Kartenbild neben einer betroffenen Karte
 MAX_CARDS = 6        # bis hierhin mit Bild, sonst als Liste
 TOAST_MS = 5000      # so lange bleibt show_toast stehen
+TOAST_ALPHA = 0.95
 
 
 def show_message(master: tk.Misc, title: str, message: str, kind: str = "info",
@@ -123,7 +125,7 @@ def show_toast(master: tk.Misc, text: str, duration_ms: int = TOAST_MS) -> tk.To
     win = tk.Toplevel(master, bg=BG)
     win.overrideredirect(True)
     win.wm_attributes("-topmost", True)
-    win.wm_attributes("-alpha", 0.95)
+    set_alpha(win, 0.0)  # erst zeigen, wenn es platziert ist
     label = tk.Label(win, text=text, fg=TEXT, bg=BG, font=window_font(SIZE_TEXT, scale, bold=True),
                      padx=int(16 * scale), pady=int(6 * scale))
     label.pack()
@@ -131,12 +133,15 @@ def show_toast(master: tk.Misc, text: str, duration_ms: int = TOAST_MS) -> tk.To
     width, height = win.winfo_reqwidth(), win.winfo_reqheight()
     left, _top, right, bottom = win_api.work_area() or (0, 0, win.winfo_screenwidth(), win.winfo_screenheight())
     gap = int(8 * scale)  # etwas Luft zur Taskleiste
-    win.geometry(f"{width}x{height}+{(left + right - width) // 2}+{bottom - height - gap}")
+    x, y = (left + right - width) // 2, bottom - height - gap
+    win.geometry(f"+{x}+{y}")
     apply_frame(win)
     no_activate(win)
+    slide_in(win, x, y, gap, TOAST_ALPHA)
     for widget in (win, label):
         widget.bind("<Button-1>", lambda _event: win.destroy())
-    win.after(duration_ms, win.destroy)
+    win.after(max(motion.STANDARD, duration_ms - motion.STANDARD), lambda: motion.tween(
+        win, motion.STANDARD, lambda q: set_alpha(win, TOAST_ALPHA * (1 - q)), win.destroy))
     return win
 
 
@@ -189,11 +194,13 @@ def _footer(win: tk.Toplevel, scale: float, hint: str) -> tk.Frame:
 
 
 def _show(master: tk.Misc, win: tk.Toplevel, wait: bool) -> None:
-    _center_on_screen(win)
+    set_alpha(win, 0.0)  # erst zeigen, wenn es platziert ist
+    x, y = _center_on_screen(win)
     apply_frame(win)  # runde Ecken und Rand wie das Overlay
     win.focus_force()
     if hasattr(win, "edge"):
         artwork.sweep(win.edge, 1100)  # einmal Licht über die Kante
+    slide_in(win, x, y, int(14 * max(1.0, win.winfo_screenheight() / 1080.0)))
     if wait:
         win.grab_set()
         master.wait_window(win)
@@ -255,9 +262,10 @@ def _make_draggable(win: tk.Toplevel, handles: Sequence[tk.Widget]) -> None:
         widget.bind("<B1-Motion>", move)
 
 
-def _center_on_screen(win: tk.Toplevel) -> None:
+def _center_on_screen(win: tk.Toplevel) -> Tuple[int, int]:
     win.update_idletasks()
     width, height = win.winfo_reqwidth(), win.winfo_reqheight()
     x = (win.winfo_screenwidth() - width) // 2
     y = (win.winfo_screenheight() - height) // 3
     win.geometry(f"+{x}+{y}")
+    return x, y

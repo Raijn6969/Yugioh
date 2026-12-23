@@ -1007,7 +1007,15 @@ class ExtrasPanelTest(unittest.TestCase):
         self.pump(0.1)
         first, second = history.entries
         self.assertEqual(history.selected, first.id)  # das oberste ist schon gewählt
-        history._select(second.id)
+        row = history._rows_by_id[second.id]
+        with mock.patch.object(self.root, "report_callback_exception") as failed:
+            row.event_generate("<ButtonPress-1>", x=9, y=9)  # gedrückt: hellt sich auf, gewählt wird beim Loslassen
+        failed.assert_not_called()
+        self.assertNotEqual(row.cget("bg"), history._rows_by_id[first.id].cget("bg"))
+        row.event_generate("<ButtonRelease-1>", x=9, y=-9)  # daneben losgelassen = abgebrochen
+        self.assertEqual((history.selected, row.cget("bg")), (first.id, history._rows_by_id[first.id].cget("bg")))
+        row.event_generate("<ButtonPress-1>", x=9, y=9)
+        row.event_generate("<ButtonRelease-1>", x=9, y=9)
         self.assertEqual([history._rows_by_id[e.id].selected for e in (first, second)], [False, True])
         history.action_buttons["Code kopieren"].invoke()
         self.assertEqual(copied, [second.code])
@@ -1414,10 +1422,18 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertEqual((view.choices["Speicher lesen"].value, self.panel.read_method.get()), ("memory", "memory"))
         view.invoke("Animation")  # war an → aus
         self.assertEqual((view.toggles["Animation"].on, motion.enabled()), (False, False))
-        view.toggles["Animation"].master.event_generate("<Button-1>")  # Klick auf die ganze Zeile schaltet um
+        row = view.toggles["Animation"].canvas  # die ganze Zeile reagiert beim Drücken, schaltet beim Loslassen
+        looks = [row.itemcget(row.mark, "image")]
+        for event in ("<Enter>", "<ButtonPress-1>"):
+            row.event_generate(event, x=5, y=5)
+            looks.append(row.itemcget(row.mark, "image"))
+        self.assertEqual((len(set(looks)), self.panel.animation.get()), (3, False))
+        row.event_generate("<ButtonRelease-1>", x=5, y=-20)  # daneben losgelassen = abgebrochen
+        self.assertFalse(self.panel.animation.get())
+        row.event_generate("<ButtonPress-1>", x=5, y=5)
+        row.event_generate("<ButtonRelease-1>", x=5, y=5)
         self.assertEqual((view.toggles["Animation"].on, self.panel.animation.get()), (True, True))
-        view.toggles["Hover-Scan"].event_generate("<Button-1>")  # auch auf den Schalter selbst
-        self.assertFalse(self.panel.hover_scan_enabled.get())
+        self.assertEqual({w.total for w in view.buttons.values()} & {row.total}, {row.total})  # gemeinsame Fläche
         self.open("Deck")
         self.assertFalse(view.is_open)
 

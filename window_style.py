@@ -9,6 +9,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from typing import Dict, Optional, Tuple
 
+import motion
 import win_api
 
 # Gemeinsame Palette, Stil "Kartenwand": neutrales Anthrazit, damit die Kartenbilder die Farbe bringen.
@@ -30,6 +31,8 @@ BAD = "#ff8d80"         # Niederlage, schlecht, Gegner
 WARN = "#e9bd62"        # Hinweis, Favorit
 INFO = TEXT             # laufender Vorgang
 DANGER = "#c93a35"      # Schließen/Löschen unter der Maus (weiß darauf ≥ 4,5:1)
+# Symbolfelder in Tray-Menü und Optionen: nur zum Unterscheiden, ohne Bedeutung, immer mit BG gedämpft
+PINK, BLUE, TEAL, ORANGE = "#c2608f", "#6f9bd8", "#35a58a", "#d98a4e"
 # Rahmenfarben der Karten (Bildrand): Schlüssel = CardInfo.frame klein, Präfix genügt; sonst Monster
 FRAME_COLORS = {"monster": "#c4733a", "spell": "#18897b", "trap": "#9c3f78", "fusion": "#8a63c9",
                 "synchro": "#d8d8d8", "xyz": "#5a5a5a", "link": "#2a5d9c", "ritual": "#4f7fc4"}
@@ -162,6 +165,17 @@ def set_alpha(window: tk.Misc, alpha: float) -> None:
             win_api.set_ex_style(int(window.wm_frame(), 16), win_api.WS_EX_NOACTIVATE)
         except (tk.TclError, ValueError, OSError):
             pass
+
+
+def slide_in(window: tk.Toplevel, x: int, y: int, way: int, opacity: float = 1.0) -> None:
+    """Fenster gleitet aus `way` Pixeln Abstand (positiv = von unten) nach (x, y) und blendet dabei ein. Animation aus:
+    sofort da."""
+    def step(q: float) -> None:
+        window.geometry(f"+{x}+{y + round(way * (1 - q))}")
+        set_alpha(window, opacity * q)
+    if motion.enabled():
+        step(0.0)
+    motion.tween(window, motion.STANDARD, step)
 
 
 def show_tip(master: tk.Misc, text: str, x: int, y: int, scale: float = 1.0) -> tk.Toplevel:

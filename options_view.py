@@ -2,7 +2,8 @@
 Ansicht "Optionen" im Deck-Fenster, nach Themen in Abschnitte gegliedert:
   - Auswahl (add_choice): eine von mehreren Möglichkeiten als Umschalter
   - Schalter (add_toggles): je Zeile einer, Klick auf die ganze Zeile, darunter optional ein erklärender Satz
-  - Aktionen (add_buttons): Knöpfe nebeneinander
+  - Aktionen (add_buttons): je Zeile eine, mit Pfeil rechts
+Jeder Abschnitt ist eine gemeinsame Fläche, jede Zeile hat links ein Symbol auf einer Kachel in der Farbe des Abschnitts.
 Die Zeilen werden einmal beschrieben, open() baut daraus die Ansicht. invoke(Beschriftung) wirkt wie ein Klick.
 visible=Funktion: Zeile nur anzeigen, wenn sie True liefert (z.B. Tempo nur bei Texterkennung); rebuild()
 baut eine offene Ansicht danach neu auf.
@@ -11,9 +12,79 @@ baut eine offene Ansicht danach neu auf.
 import tkinter as tk
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from rounded_button import RoundedButton
-from ui_parts import ScrollFrame, Segment, Toggle, divider
-from window_style import BG, MUTED, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, font
+import motion
+from rounded_button import shared_body
+from ui_parts import HOVER, IDLE, ScrollFrame, Segment, Toggle, clickable
+from window_style import (BG, HIGHLIGHT, MUTED, PANEL, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT,
+                          TRACK, font, icon_font)
+
+ROW, ROW_HINT = 37, 46                          # Höhe einer Zeile ohne/mit Erklärung (1600x900: passt ohne Scrollen)
+TEXT_X, PAD = 48, 12                            # Text links, Rand rechts
+FILL = motion.mix(BG, PANEL, .75)               # Fläche eines Abschnitts
+BORDER = motion.mix(HIGHLIGHT, TRACK, .3)
+ARROW = "\uE76C"
+
+
+class Line(tk.Canvas):
+    """Eine Zeile eines Abschnitts. Zeigt ihren Ausschnitt der gemeinsamen Fläche: `top` = Abstand von deren Oberkante,
+    `total` = deren Höhe. Mit command ist die ganze Zeile anklickbar. Rechts steht `control` (Element der
+    Zeichenfläche), sonst ein Pfeil."""
+
+    def __init__(self, master: tk.Misc, scale: float, height: int, top: int, total: int, tint: str, icon: str,
+                 label: str, hint: str = "", command: Optional[Callable] = None):
+        super().__init__(master, height=height, bg=BG, highlightthickness=0, bd=0, cursor="hand2" if command else "")
+        self.s, self.h, self.top, self.total, self.tint, self.invoke = scale, height, top, total, tint, command
+        self.state, self.toggle = IDLE, None
+        s, mid, text_x = scale, height // 2, int(TEXT_X * scale)
+        self.ground = self.create_image(0, -top, anchor="nw")
+        self.mark = self.create_image(int(3 * s), int(3 * s), anchor="nw")
+        self.rule = self.create_line(0, 0, 0, 0, fill=TRACK) if top else None
+        self.tile = self.create_image(int(11 * s), mid - int(26 * s) // 2, anchor="nw")
+        self.create_text(int(11 * s) + int(26 * s) // 2, mid, text=icon, fill="#ffffff", font=icon_font(SIZE_TEXT, s))
+        self.create_text(text_x, mid - int(8 * s) if hint else mid, text=label, anchor="w", fill=TEXT,
+                         font=font(SIZE_TEXT, s, bold=True))
+        if hint:
+            self.create_text(text_x, mid + int(9 * s), text=hint, anchor="w", fill=MUTED, font=font(SIZE_SMALL, s))
+        self.control = self.arrow = None
+        if command:
+            clickable(self, command, self.show)
+        self.bind("<Configure>", lambda e: self.show(self.state))
+
+    def add_toggle(self, on: bool) -> Toggle:
+        self.toggle = Toggle(self, on, self.s, FILL)
+        self.control = self.toggle.item
+        return self.toggle
+
+    def add_arrow(self) -> None:
+        self.control = self.arrow = self.create_text(0, 0, text=ARROW, anchor="e", font=icon_font(SIZE_SMALL - 1, self.s))
+
+    def add_segment(self, segment: Segment) -> None:
+        segment.set_background(FILL)
+        self.control = self.create_window(0, 0, window=segment, anchor="e")
+
+    def show(self, state: int) -> None:
+        """Fläche, Kachel und Pfeil für IDLE, HOVER oder PRESSED."""
+        self.state = state
+        s, width = self.s, self.winfo_width()
+        if width <= 1:  # noch nicht platziert, <Configure> folgt
+            return
+        fill = FILL if state == IDLE else HIGHLIGHT if state == HOVER else TRACK
+        size, inset, radius = int(26 * s), int(3 * s), int(6 * s)
+        body = shared_body(self, width, self.total, int(8 * s), FILL, BORDER, BG)
+        tile = shared_body(self, size, size, radius, *[motion.mix(BG, self.tint, .55 if state == IDLE else .7)] * 2,
+                           fill)
+        mark = "" if state == IDLE else shared_body(self, width - 2 * inset, self.h - 2 * inset, radius, fill, fill,
+                                                    FILL)
+        self._images = body, tile, mark
+        for item, image in ((self.ground, body), (self.tile, tile), (self.mark, mark)):
+            self.itemconfigure(item, image=image)
+        if self.rule is not None:
+            self.coords(self.rule, int(TEXT_X * s), 0, width - 1, 0)
+        self.coords(self.control, width - int(PAD * s), self.h // 2)
+        if self.toggle is not None:
+            self.toggle.set_background(fill)
+        if self.arrow is not None:
+            self.itemconfigure(self.arrow, fill=MUTED if state == IDLE else TEXT)
 
 
 class OptionsView:
@@ -22,28 +93,29 @@ class OptionsView:
         self.rows: List[dict] = []
         self.note: Optional[tk.StringVar] = None
         self.win: Optional[tk.Frame] = None
-        self.buttons: Dict[str, RoundedButton] = {}  # Beschriftung → Knopf (solange offen)
+        self.buttons: Dict[str, Line] = {}           # Beschriftung → Zeile einer Aktion (solange offen)
         self.toggles: Dict[str, Toggle] = {}         # Beschriftung → Schalter
         self.choices: Dict[str, Segment] = {}        # Beschriftung → Umschalter, zu dem sie gehört
 
     # ── Inhalt ──
-    def add_section(self, title: str, hint: str = "", visible: Optional[Callable[[], bool]] = None) -> None:
-        self.rows.append({"kind": "section", "title": title, "hint": hint, "visible": visible})
+    def add_section(self, title: str, hint: str = "", tint: str = TRACK) -> None:
+        """Alle folgenden Zeilen gehören zu diesem Abschnitt. tint: Farbe der Kacheln."""
+        self.rows.append({"kind": "section", "title": title, "hint": hint, "tint": tint})
 
     def add_choice(self, options: Sequence[Tuple[str, object]], variable: tk.Variable,
                    command: Optional[Callable] = None, visible: Optional[Callable[[], bool]] = None,
-                   caption: str = "") -> None:
+                   caption: str = "", icon: str = "") -> None:
         """Eine von mehreren Möglichkeiten: [(Beschriftung, Wert)]."""
         self.rows.append({"kind": "choice", "items": list(options), "variable": variable, "command": command,
-                          "visible": visible, "caption": caption})
+                          "visible": visible, "caption": caption, "icon": icon})
 
     def add_toggles(self, toggles: Sequence[tuple], command: Optional[Callable] = None,
                     visible: Optional[Callable[[], bool]] = None) -> None:
-        """An/Aus-Schalter untereinander: [(Beschriftung, Variable[, Erklärung])]."""
+        """An/Aus-Schalter untereinander: [(Beschriftung, Variable, Symbol[, Erklärung])]."""
         self.rows.append({"kind": "toggles", "items": list(toggles), "command": command, "visible": visible})
 
-    def add_buttons(self, actions: Sequence[Tuple[str, Callable]]) -> None:
-        """Aktionen nebeneinander: [(Beschriftung, Funktion)]."""
+    def add_buttons(self, actions: Sequence[Tuple[str, Callable, str]]) -> None:
+        """Aktionen: [(Beschriftung, Funktion, Symbol)]."""
         self.rows.append({"kind": "buttons", "items": list(actions)})
 
     def invoke(self, label: str):
@@ -95,63 +167,51 @@ class OptionsView:
         self.buttons, self.toggles, self.choices = {}, {}, {}
         self.scroll = ScrollFrame(self.win, self.s)
         self.scroll.pack(fill=tk.BOTH, expand=True)
+        sections: List[Tuple[dict, List[tuple]]] = []  # Abschnitt → [(Zeile, Beschriftung, Symbol, Erklärung)]
         for row in self.visible_rows():
-            getattr(self, "_build_" + row["kind"])(self.scroll.inner, row)
+            if row["kind"] == "section":
+                sections.append((row, []))
+            elif row["kind"] == "choice":
+                sections[-1][1].append((row, row["caption"], row["icon"], ""))
+            else:
+                sections[-1][1].extend((row, item[0], item[2], item[3] if len(item) > 3 else "")
+                                       for item in row["items"])
+        for section, entries in sections:
+            self._build_section(self.scroll.inner, section, entries)
 
-    def _build_section(self, body: tk.Frame, row: dict) -> None:
+    def _build_section(self, body: tk.Frame, section: dict, entries: List[tuple]) -> None:
         s = self.s
-        line = tk.Frame(body, bg=BG)
-        line.pack(fill=tk.X, pady=(int(18 * s), int(5 * s)))
-        tk.Label(line, text=row["title"], fg=TEXT, bg=BG, font=font(SIZE_TITLE, s, bold=True), padx=0, bd=0).pack(
-            side=tk.LEFT)
-        if row["hint"]:
-            tk.Label(line, text=row["hint"], fg=MUTED, bg=BG, font=font(SIZE_SMALL, s)).pack(
-                side=tk.LEFT, padx=(int(8 * s), 0), pady=(int(3 * s), 0))
-
-    def _build_buttons(self, body: tk.Frame, row: dict) -> None:
-        s = self.s
-        line = tk.Frame(body, bg=BG)
-        line.pack(fill=tk.X, pady=(int(9 * s), 0))
-        for label, _ in row["items"]:
-            button = RoundedButton(line, text=label, command=lambda l=label: self.invoke(l), role="neutral",
-                                   font=font(SIZE_TEXT, s, bold=True), padx=int(12 * s), pady=int(4 * s))
-            button.pack(side=tk.LEFT, padx=(0, int(8 * s)))
-            self.buttons[label] = button
-
-    def _build_choice(self, body: tk.Frame, row: dict) -> None:
-        s = self.s
-        line = tk.Frame(body, bg=BG)
-        line.pack(fill=tk.X, pady=(int(5 * s), int(2 * s)))
-        if row["caption"]:
-            tk.Label(line, text=row["caption"], fg=MUTED, bg=BG, font=font(SIZE_TEXT, s), padx=0, bd=0).pack(
-                side=tk.LEFT, padx=(0, int(12 * s)))
-        labels = {value: label for label, value in row["items"]}
-        segment = Segment(line, [(value, label) for label, value in row["items"]], row["variable"].get(),
-                          lambda value: self.invoke(labels[value]), s, size=SIZE_TEXT)
-        segment.pack(side=tk.LEFT)
-        for label, _ in row["items"]:
-            self.choices[label] = segment
-
-    def _build_toggles(self, body: tk.Frame, row: dict) -> None:
-        s = self.s
-        for index, (label, variable, *hint) in enumerate(row["items"]):
-            if index:
-                divider(body).pack(fill=tk.X)
-            line = tk.Frame(body, bg=BG, cursor="hand2")
+        head = tk.Frame(body, bg=BG)
+        head.pack(fill=tk.X, pady=(int(8 * s), int(5 * s)))
+        tk.Label(head, text=section["title"], fg=TEXT, bg=BG, font=font(SIZE_TITLE, s, bold=True), padx=int(2 * s),
+                 pady=0, bd=0).pack(side=tk.LEFT)
+        if section["hint"]:
+            tk.Label(head, text=section["hint"], fg=MUTED, bg=BG, font=font(SIZE_SMALL, s), pady=0, bd=0).pack(
+                side=tk.LEFT, padx=(int(7 * s), 0), pady=(int(2 * s), 0))
+        heights = [int((ROW_HINT if hint else ROW) * s) for *_, hint in entries]
+        top = 0
+        for (row, label, icon, hint), height in zip(entries, heights):
+            kind = row["kind"]
+            line = Line(body, s, height, top, sum(heights), section["tint"], icon, label, hint,
+                        None if kind == "choice" else lambda label=label: self.invoke(label))
+            top += height
+            if kind == "choice":
+                self._add_segment(line, row)
+            elif kind == "toggles":
+                variable = next(item[1] for item in row["items"] if item[0] == label)
+                self.toggles[label] = line.add_toggle(variable.get())
+            else:
+                line.add_arrow()
+                self.buttons[label] = line
             line.pack(fill=tk.X)
-            toggle = Toggle(line, variable.get(), s)
-            toggle.pack(side=tk.RIGHT, pady=int(8 * s))
-            texts = tk.Frame(line, bg=BG)
-            texts.pack(side=tk.LEFT, pady=int(5 * s))
-            parts = [tk.Label(texts, text=label, fg=TEXT, bg=BG, font=font(SIZE_TEXT, s, bold=True), padx=0,
-                              pady=0, bd=0)]
-            parts += [tk.Label(texts, text=text, fg=MUTED, bg=BG, font=font(SIZE_SMALL, s), padx=0, pady=0, bd=0)
-                      for text in hint]
-            for part in parts:
-                part.pack(anchor="w")
-            for widget in (line, toggle, texts, *parts):
-                widget.bind("<Button-1>", lambda e, l=label: self.invoke(l))
-            self.toggles[label] = toggle
+
+    def _add_segment(self, line: Line, row: dict) -> None:
+        labels = {value: label for label, value in row["items"]}
+        segment = Segment(line, [(value, label) for value, label in labels.items()], row["variable"].get(),
+                          lambda value: self.invoke(labels[value]), self.s, size=SIZE_TEXT)
+        line.add_segment(segment)
+        for label in labels.values():
+            self.choices[label] = segment
 
     def refresh(self) -> None:
         """Schalter und Umschalter nach dem aktuellen Stand der Variablen."""

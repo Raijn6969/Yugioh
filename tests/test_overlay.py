@@ -1242,6 +1242,9 @@ class DarkMenuTest(unittest.TestCase):
 
     def test_opens_above_button_with_gold_frame_and_selects(self):
         from dark_menu import DarkMenu
+        import motion
+        motion.set_enabled(False)  # sofort an der Endposition
+        self.addCleanup(motion.set_enabled, True)
         from rounded_button import RoundedButton
         import dark_menu
         var = tk.StringVar(value="normal")

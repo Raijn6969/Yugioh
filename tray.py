@@ -20,7 +20,7 @@ import autostart
 import win_api
 from app_icon import create_icon_image
 from dark_menu import DarkMenu
-from window_style import DANGER, SIZE_TEXT, font
+from window_style import BLUE, DANGER, ORANGE, PINK, SIZE_TEXT, TEAL, font
 
 try:
     import pystray
@@ -29,7 +29,7 @@ except ImportError:  # Ohne pystray läuft das Programm einfach ohne Tray-Icon
 
 WM_RBUTTONUP = 0x0205
 # Symbolfelder im Tray-Menü, angelehnt an Kartenrahmen: Falle, Ritual, Zauber, Effektmonster
-REPORT, DIAGNOSE, AUTOSTART, RESTART = "#c2608f", "#6f9bd8", "#35a58a", "#d98a4e"
+REPORT, DIAGNOSE, AUTOSTART, RESTART = PINK, BLUE, TEAL, ORANGE
 
 
 def _split_title(title: str):

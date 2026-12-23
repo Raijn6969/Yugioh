@@ -74,7 +74,13 @@ class ToastTest(unittest.TestCase):
         try:
             with mock.patch.object(dark_dialog.win_api, "work_area", return_value=(0, 0, 1000, 700)):
                 win = dark_dialog.show_toast(root, "MD-Importer 9.2 läuft jetzt.", duration_ms=200)
-            root.update()
+            seen = []  # gleitet herein, bleibt kurz, blendet aus
+            end = time.monotonic() + 0.19
+            while time.monotonic() < end:
+                root.update()
+                seen.append((win.winfo_y(), float(win.wm_attributes("-alpha"))))
+            self.assertGreater(len(set(seen)), 3)
+            self.assertEqual(seen, sorted(seen, key=lambda look: (-look[0], look[1])))
             bottom = win.winfo_y() + win.winfo_height()
             self.assertLess(bottom, 700)          # über der Taskleiste (Arbeitsbereich endet bei 700)
             self.assertGreater(bottom, 680)

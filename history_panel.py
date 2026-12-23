@@ -25,7 +25,7 @@ from dark_dialog import ask_choice
 from deck_export import DeckScan, ExportedCard
 from rounded_button import RoundedButton, icon_button, shared_body
 from starter_rules import EXTRA_FRAMES
-from ui_parts import EDGE_PAD, Field, ScrollFrame, add_tip
+from ui_parts import EDGE_PAD, IDLE, PRESSED, Field, ScrollFrame, add_tip, clickable
 from utils import parse_deck_code
 from window_style import (BG, MUTED, RADIUS, RAIL, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, WARN, font,
                           shared_font)
@@ -37,6 +37,7 @@ VISIBLE = 10            # so viele Zeilen sind nach dem Öffnen höchstens zu se
 BAND, STRIP = 300, 112  # Kartenbilder rechts in der Zeile: Breite, Streifen
 HEAD_FROM, HEAD_TO = 43, 90  # die Suche liegt im unteren Teil des Kopfbildes
 COPIED_MS = 1600        # so lange steht "Kopiert ✓" auf dem Knopf
+PRESS_LIGHT = .07       # so viel heller wird eine gedrückte Zeile
 FEW_MATCHES = 5         # darunter sagt eine Winrate wenig: gedämpft anzeigen
 SHOWN = 50  # mehr Zeilen kosten spürbar Zeit; die Suche geht über alle
 SEARCH_DELAY_MS = 150  # Erst suchen, wenn kurz nicht getippt wurde
@@ -107,16 +108,14 @@ class DeckRow(tk.Canvas):
         self.full: Optional[Image.Image] = None   # Streifen, volle Farben
         self.calm: Optional[Image.Image] = None
         self._glow = self._open = 0.0             # 0…1: Bilder voll bzw. Zeile aufgeklappt
-        self._hover = False
+        self._hover = self._pressed = False
         self._width = 0
         self._shown_glow = None
         self._ground = self._band = self._glow_tween = self._open_tween = None
         self.buttons: List[tk.Widget] = []
         self._rate_items: List[tuple] = []
         self.bind("<Configure>", self._on_configure)
-        self.bind("<Button-1>", lambda e: command())
-        self.bind("<Enter>", lambda e: self._set_hover(True))
-        self.bind("<Leave>", lambda e: self._set_hover(False))
+        clickable(self, command, self._show_state)
 
     def set_picture(self, result: tuple) -> None:
         """(volle, ruhige Streifen, Deckfarben) vom Painter."""
@@ -127,9 +126,13 @@ class DeckRow(tk.Canvas):
                 self.draw()
 
     # ── Zustand ──
-    def _set_hover(self, on: bool) -> None:
-        self._hover = on
+    def _show_state(self, state: int) -> None:
+        """Unter der Maus volle Bilder, gedrückt hellt sich die Zeile auf (die gewählte nicht: ein Klick ändert nichts)."""
+        self._hover = state != IDLE
+        self._pressed = state == PRESSED and not self.selected
+        self.config(bg=motion.mix(BG, "#ffffff", PRESS_LIGHT) if self._pressed else BG)
         self._fade()
+        self._paint_band()
 
     def _fade(self) -> None:
         start, end = self._glow, float(self._hover or self.selected)
@@ -180,11 +183,15 @@ class DeckRow(tk.Canvas):
         glow = round(self._glow * 5) / 5
         if self.full is None or not self._width:
             return
-        if glow == self._shown_glow:  # das Bild steht schon (jedes neue kostet 2 ms)
+        if (glow, self._pressed) == self._shown_glow:  # das Bild steht schon (jedes neue kostet 2 ms)
             self.itemconfigure("band", image=self._band)
             return
-        self._shown_glow = glow
+        self._shown_glow = glow, self._pressed
         picture = self.full if glow == 1 else self.calm if glow == 0 else Image.blend(self.calm, self.full, glow)
+        if self._pressed:
+            light = Image.new("RGBA", picture.size, "#ffffff")
+            light.putalpha(picture.getchannel("A"))  # die Ränder bleiben durchsichtig
+            picture = Image.blend(picture, light, PRESS_LIGHT)
         if self._band is None:
             self._band = ImageTk.PhotoImage(picture, master=self)
         else:

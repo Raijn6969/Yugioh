@@ -7,14 +7,17 @@ Balken weich bewegen lassen; ohne Animation (motion) steht sofort der Endzustand
 import tkinter as tk
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from PIL import Image, ImageDraw, ImageTk
+
 import motion
 from dark_scrollbar import DarkScrollbar, bind_wheel
-from rounded_button import shared_body
-from window_style import (BG, EDGE, HIGHLIGHT, INK, LINE, MUTED, PANEL, RADIUS, RADIUS_BIG, RAIL,
+from rounded_button import SUPERSAMPLE, shared_body
+from window_style import (BG, EDGE, GOOD, HIGHLIGHT, INK, LINE, MUTED, PANEL, RADIUS, RADIUS_BIG, RAIL,
                           SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, TRACK, allow_typing, font, icon_font,
                           place_in_work_area, shared_font, show_tip)
 
 TIP_DELAY_MS = 250
+IDLE, HOVER, PRESSED = range(3)  # Zustände einer anklickbaren Zeile
 EDGE_PAD = 15  # Rand der Ansichten rechts (links gibt ihn das Deck-Fenster vor)
 
 
@@ -161,14 +164,34 @@ class Segment(tk.Canvas):
 
 
 # ── Schalter an/aus ──
-class Toggle(tk.Canvas):
-    """Schalter für die Optionen: Knubbel gleitet, an = helle Fläche. set() ohne command."""
+def _render_toggle(width: int, height: int, pos: float, background: str) -> Image.Image:
+    """Kleiner abgerundeter Schalter (0 = aus, grau … 1 = an, grün), 4-fach geglättet auf `background`."""
+    s = SUPERSAMPLE
+    image = Image.new("RGB", (width * s, height * s), background)
+    draw = ImageDraw.Draw(image)
+    track, border = motion.mix(HIGHLIGHT, GOOD, pos), motion.mix(EDGE, GOOD, pos)
+    draw.rounded_rectangle([0, 0, width * s - 1, height * s - 1], radius=(height * s) // 2, fill=border)
+    if track != border:
+        draw.rounded_rectangle([s, s, width * s - 1 - s, height * s - 1 - s],
+                               radius=max(0, (height * s) // 2 - s), fill=track)
+    pad = max(2, round(height * 0.14))
+    knob = height - 2 * pad
+    x = round((pad + (width - 2 * pad - knob) * pos) * s)
+    knob_color = motion.mix(MUTED, INK, pos)
+    draw.rounded_rectangle([x, pad * s, x + knob * s - 1, (pad + knob) * s - 1],
+                           radius=(knob * s) // 2, fill=knob_color)
+    return image.resize((width, height), Image.LANCZOS)
 
-    def __init__(self, master: tk.Misc, on: bool, scale: float = 1.0):
-        self.s, self.on = scale, bool(on)
-        self.w, self.h = int(38 * scale), int(22 * scale)
-        super().__init__(master, width=self.w, height=self.h, bg=master.cget("bg"), highlightthickness=0, bd=0,
-                         cursor="hand2")
+
+class Toggle:
+    """Schalter als Element einer Zeichenfläche (`item`, rechts mittig verankert): Knubbel gleitet, an = grün.
+    set() ohne command, die Klicks gehören der Zeile darunter."""
+
+    def __init__(self, canvas: tk.Canvas, on: bool, scale: float, background: str):
+        self.canvas, self.on, self.background = canvas, bool(on), background
+        self.w, self.h = toggle_size(scale)
+        self.item = canvas.create_image(0, 0, anchor="e")
+        self._images: Dict[tuple, ImageTk.PhotoImage] = {}
         self._pos = float(self.on)
         self._tween = None
         self._draw()
@@ -185,18 +208,47 @@ class Toggle(tk.Canvas):
             self._pos = start + (end - start) * q
             self._draw()
 
-        self._tween = motion.tween(self, motion.STANDARD, step)
+        self._tween = motion.tween(self.canvas, motion.STANDARD, step)
+
+    def set_background(self, color: str) -> None:
+        """Farbe hinter den runden Ecken."""
+        self.background = color
+        self._draw()
 
     def _draw(self) -> None:
-        self.delete("all")
-        q = round(self._pos * 6) / 6  # wenige Farbstufen, jede ist ein Bild
-        knob = self.h - 2 * int(4 * self.s)
-        fill = motion.mix(RAIL, TEXT, q)
-        self._images = [shared_body(self, self.w, self.h, RADIUS_BIG, fill, motion.mix(EDGE, TEXT, q), self.cget("bg")),
-                        shared_body(self, knob, knob, RADIUS, motion.mix(EDGE, INK, q), motion.mix(EDGE, INK, q), fill)]
-        gap = int(4 * self.s)
-        self.create_image(0, 0, image=self._images[0], anchor="nw")
-        self.create_image(gap + (self.w - 2 * gap - knob) * self._pos, gap, image=self._images[1], anchor="nw")
+        key = round(self._pos * 16) / 16, self.background  # wenige Stufen, jede ist ein Bild
+        if key not in self._images:
+            self._images[key] = ImageTk.PhotoImage(_render_toggle(self.w, self.h, *key), master=self.canvas)
+        self.canvas.itemconfigure(self.item, image=self._images[key])
+
+
+def toggle_size(scale: float) -> Tuple[int, int]:
+    return int(28 * scale), int(16 * scale)
+
+
+# ── Klick auf eine ganze Zeile ──
+def clickable(widget: tk.Misc, command: Callable[[], None], show: Callable[[int], None]) -> None:
+    """Reagiert schon beim Drücken – show(IDLE/HOVER/PRESSED) –, command() erst beim Loslassen über dem Element
+    (daneben loslassen = abbrechen)."""
+    down = False
+
+    def press(_event) -> None:
+        nonlocal down
+        down = True
+        show(PRESSED)
+
+    def release(event) -> None:
+        nonlocal down
+        down = False
+        inside = 0 <= event.x < widget.winfo_width() and 0 <= event.y < widget.winfo_height()
+        show(HOVER if inside else IDLE)
+        if inside:
+            command()
+
+    widget.bind("<Enter>", lambda _e: show(PRESSED if down else HOVER))
+    widget.bind("<Leave>", lambda _e: show(IDLE))
+    widget.bind("<ButtonPress-1>", press)
+    widget.bind("<ButtonRelease-1>", release)
 
 
 # ── Balken ──

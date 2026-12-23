@@ -46,8 +46,8 @@ from hover_card import HoverCard, HoverContent, HoverRow
 from options_view import OptionsView
 from rounded_button import RoundedButton, icon_button
 from ui_parts import EDGE_PAD, Meter, Rail, Segment, Skeleton, Strip, add_tip
-from window_style import (BAD, BG, GOOD, HAND, INFO, MUTED, RAIL, SIZE_HEAD, SIZE_NUM, SIZE_SMALL, SIZE_TEXT,
-                          SIZE_TITLE,
+from window_style import (BAD, BG, BLUE, GOOD, HAND, INFO, MUTED, ORANGE, PINK, RAIL, SIZE_HEAD, SIZE_NUM, SIZE_SMALL,
+                          SIZE_TEXT, SIZE_TITLE, TEAL,
                           TEXT, WARN, allow_typing, apply_frame, font, no_activate, set_alpha)
 
 SHOW_SECOND_KEY = "DECK_SHOW_SECOND_TURN"  # Einstellung: Spalte "2. Zug" anzeigen
@@ -262,31 +262,32 @@ class ExtrasPanel:
         menu = self.options_view = OptionsView(self.s)
         self.options = None                    # die Ansicht, solange sie offen ist
         ocr = lambda: self.read_method.get() == "ocr"  # noqa: E731
-        menu.add_section("Karten lesen", "für Import, Scan und Export")
+        menu.add_section("Karten lesen", "für Import, Scan und Export", tint=BLUE)
         menu.add_choice([(label, key) for key, label in READ_METHODS.items()], self.read_method,
-                        command=self._on_read_method_changed)
+                        command=self._on_read_method_changed, caption="Methode", icon="\uE890")
         menu.add_choice([(label, key) for key, label in SPEEDS.items()], self.speed,
-                        command=self._on_speed_changed, visible=ocr, caption="Tempo")
-        menu.add_section("Deck-Fenster")
-        menu.add_toggles([("Hover-Scan", self.hover_scan_enabled, "zeigt die Karte unter der Maus im Spiel"),
-                          ("Animation", self.animation, "kleine Bewegungen beim Bedienen"),
-                          ("Chancen für den 2. Zug", self.show_second, "zusätzlich zu den 5 Karten der Starthand")],
+                        command=self._on_speed_changed, visible=ocr, caption="Tempo", icon="\uEC4A")
+        menu.add_section("Deck-Fenster", tint=TEAL)
+        menu.add_toggles([("Hover-Scan", self.hover_scan_enabled, "\uE962", "zeigt die Karte unter der Maus im Spiel"),
+                          ("Animation", self.animation, "\uE768", "kleine Bewegungen beim Bedienen"),
+                          ("Chancen für den 2. Zug", self.show_second, "\uE9D2",
+                           "zusätzlich zu den 5 Karten der Starthand")],
                          command=self._on_option_changed)
         menu.add_choice([("Auto", "auto")] + [(f"{hz} Hz", hz) for hz in motion.RATES[1:]],
-                        self.animation_rate, command=self._on_rate_changed, caption="Bildrate")
-        menu.add_buttons([("Starter online laden", self.load_guides)])
-        menu.add_section("Programm")
-        menu.add_toggles([("✕ versteckt im Tray", self.close_to_tray, "sonst beendet ✕ das Programm")],
+                        self.animation_rate, command=self._on_rate_changed, caption="Bildrate", icon="\uE7F4")
+        menu.add_buttons([("Starter online laden", self.load_guides, "\uEBD3")])
+        menu.add_section("Programm", tint=ORANGE)
+        menu.add_toggles([("✕ versteckt im Tray", self.close_to_tray, "\uED1A", "sonst beendet ✕ das Programm")],
                          command=self._on_close_to_tray_changed, visible=lambda: self.has_tray)
-        menu.add_toggles([("Mit Windows starten", self.autostart)], command=self._on_autostart_changed)
+        menu.add_toggles([("Mit Windows starten", self.autostart, "\uE770")], command=self._on_autostart_changed)
         if self.on_check_update is not None:   # sonst wird nur beim Programmstart geprüft
             # ein laufendes Duell ist nur im Speicher-Modus erkennbar: mit Texterkennung nur beim Start prüfen
-            menu.add_toggles([("Nach Duell auf Update prüfen", self.update_after_duel)],
+            menu.add_toggles([("Nach Duell auf Update prüfen", self.update_after_duel, "\uE895")],
                              command=self._on_update_after_duel_changed, visible=lambda: not ocr())
-            menu.add_buttons([("Nach Update suchen", self.on_check_update)])
-        menu.add_section("Kalibrierung", "nur nötig, wenn Klicks danebengehen")
-        menu.add_buttons([("Automatisch", lambda: self._calibrate(self.on_auto_calibrate)),
-                          ("Von Hand", lambda: self._calibrate(self.on_calibrate_manual))])
+            menu.add_buttons([("Nach Update suchen", self.on_check_update, "\uE721")])
+        menu.add_section("Kalibrierung", "nur nötig, wenn Klicks danebengehen", tint=PINK)
+        menu.add_buttons([("Automatisch", lambda: self._calibrate(self.on_auto_calibrate), "\uE81D"),
+                          ("Von Hand", lambda: self._calibrate(self.on_calibrate_manual), "\uE7C9")])
 
     # ── Leiste unten: Übersicht, Karte oder Rechner ──
     def _show_strip(self, slide: bool = True) -> None:
