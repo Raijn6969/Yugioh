@@ -1182,6 +1182,45 @@ class ExtrasPanelTest(unittest.TestCase):
         self.open("Side")
         self.assertEqual(self.panel.side.unknown, 1)
 
+    def test_view_clicked_during_a_scan_opens_afterwards(self):
+        for name in ("Side", "Staples"):
+            self.panel.set_scanning()
+            self.open(name)
+            self.assertEqual(self.panel._open_view()[0], "Deck")
+            self.panel.set_scan(self.scan)
+            self.assertEqual(self.panel._open_view()[0], name)
+        # Inzwischen etwas anderes angeklickt oder Scan gescheitert → nichts springt mehr auf
+        self.panel.set_scanning()
+        self.open("Side")
+        self.open("Winrate")
+        self.panel.set_scan(self.scan)
+        self.assertEqual(self.panel._open_view()[0], "Winrate")
+        self.panel.set_scanning()
+        self.open("Side")
+        self.panel.show_error("kein Deck")
+        self.panel.set_scan(self.scan)
+        self.assertEqual(self.panel._open_view()[0], "Deck")
+
+    def test_side_for_a_deck_from_the_history_scans_the_deck_in_game_first(self):
+        self.panel.on_rescan = self.panel.set_scanning
+        self.panel.set_scan(self.scan, live=False)
+        self.panel.read_method.set("ocr")  # Texterkennung bewegt die Maus: nicht ungefragt
+        self.open("Side")
+        self.assertFalse(self.panel.scanning)
+        self.assertIn("Neu scannen", self.panel.status_label.cget("text"))
+        self.panel.read_method.set("memory")
+        self.open("Side")
+        self.assertTrue(self.panel.scanning)
+        self.panel.set_scan(self.scan)
+        self.assertIsNotNone(self.panel.side)
+        self.panel.on_rescan = lambda: None  # Import läuft gerade → kein Scan möglich
+        self.open("Deck")
+        self.panel.set_scan(self.scan, live=False)
+        self.open("Side")
+        self.assertIn("Neu scannen", self.panel.status_label.cget("text"))
+        self.panel.set_scan(self.scan)
+        self.assertIsNone(self.panel.side)
+
     def test_ash_prio_without_factory_falls_back_to_card_texts(self):
         import ash_prio
         self.panel.set_scan(self.scan)

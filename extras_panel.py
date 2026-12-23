@@ -131,6 +131,7 @@ class ExtrasPanel:
         self.analysis: Optional[DeckAnalysis] = None
         self.watcher: Optional[DeckWatcher] = None
         self.scanning = False
+        self._after_scan: Optional[Callable[[], None]] = None  # während des Scans angeklickte Ansicht
         self.closed = False
         self.offline = False                   # True = Deck aus dem Verlauf (nicht das Deck im Spiel)
         self.history = None                    # Verlauf-Fenster, None = zu
@@ -449,6 +450,7 @@ class ExtrasPanel:
         self._show_strip()
 
     def _go(self, name: str, command: Callable[[], None]) -> None:
+        self._after_scan = None
         if name != "Optionen":  # die Ansicht darunter wartet noch
             self._switching = True
             self._close_options()
@@ -457,6 +459,15 @@ class ExtrasPanel:
             command()
         else:
             self._refresh_nav()
+
+    def _need_scan(self, view: Callable[[], None], text: str) -> None:
+        """Die Ansicht braucht ein gescanntes Deck: Läuft der Scan noch, öffnet sie sich danach von selbst."""
+        self._close_side_panels()  # Status steht in der Deck-Ansicht
+        if self.scanning:
+            self._after_scan = view
+            self.set_status("Deck wird noch gescannt, danach öffnet sich die Ansicht …", INFO)
+        else:
+            self.set_status(text, WARN)
 
     def _calibrate(self, callback) -> None:
         self._close_side_panels()
@@ -753,11 +764,12 @@ class ExtrasPanel:
         if self.side is not None:
             self._close_side()
             return
+        if self.offline and not self.scanning and self.read_method.get() == "memory":
+            self._rescan()  # Deck aus dem Verlauf: erst das Deck im Spiel lesen (mit Texterkennung nur von Hand)
         if self.analysis is None or self.scanning or self.offline:
-            self._close_side_panels()  # Status steht in der Deck-Ansicht
-            self.set_status("Side-Profile gelten für das Deck im Spiel: erst das Deck scannen"
+            self._need_scan(self.toggle_side, "Side-Profile gelten für das Deck im Spiel: erst das Deck scannen"
                             if not self.offline else "Side-Profile gelten für das Deck im Spiel, nicht für den "
-                                                     "Verlauf – „Neu scannen“", WARN)
+                                                     "Verlauf – „Neu scannen“")
             return
         from side_panel import SidePanel  # importiert die Farben von hier
         self._close_side_panels()
@@ -815,8 +827,7 @@ class ExtrasPanel:
             self._close_ash_prio()
             return
         if self.analysis is None or self.scanning:
-            self._close_side_panels()  # Status steht in der Deck-Ansicht
-            self.set_status("Erst das Deck scannen, dann den Spickzettel öffnen", WARN)
+            self._need_scan(self.toggle_ash_prio, "Erst das Deck scannen, dann den Spickzettel öffnen")
             return
         from ash_panel import AshPrioPanel  # importiert die Farben von hier
         self._close_side_panels()
@@ -860,8 +871,7 @@ class ExtrasPanel:
             self._close_staples()
             return
         if self.analysis is None or self.scanning:
-            self._close_side_panels()  # Status steht in der Deck-Ansicht
-            self.set_status("Erst das Deck scannen, dann mit den Top-Listen vergleichen", WARN)
+            self._need_scan(self.toggle_staples, "Erst das Deck scannen, dann mit den Top-Listen vergleichen")
             return
         from staple_panel import StaplePanel  # importiert die Farben von hier
         self._close_side_panels()
@@ -884,8 +894,7 @@ class ExtrasPanel:
             self._close_combos()
             return
         if self.analysis is None or self.scanning:
-            self._close_side_panels()  # Status steht in der Deck-Ansicht
-            self.set_status("Erst das Deck scannen, dann die Combos dazu suchen", WARN)
+            self._need_scan(self.toggle_combos, "Erst das Deck scannen, dann die Combos dazu suchen")
             return
         from combo_panel import ComboPanel  # importiert die Farben von hier
         self._close_side_panels()
@@ -1090,6 +1099,7 @@ class ExtrasPanel:
 
     def show_error(self, message: str) -> None:
         self.scanning = False
+        self._after_scan = None
         self._drop_skeleton()
         self._enable_rescan(True)
         self.set_status(f"Scan nicht möglich: {message}", BAD)
@@ -1117,6 +1127,9 @@ class ExtrasPanel:
             self._start_watcher(scan)
         else:
             self._stop_watcher()
+        view, self._after_scan = self._after_scan, None
+        if view is not None:
+            view()
 
     def try_reuse(self, scan: DeckScan) -> bool:
         """Liegt noch dasselbe Deck da wie beim letzten Scan? Dann ohne neuen Scan übernehmen."""
