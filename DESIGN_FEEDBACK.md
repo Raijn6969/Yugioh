@@ -1,0 +1,100 @@
+# Design-Feedback zum MD Importer
+
+Alle Rückmeldungen zum Aussehen und zur Bedienung, an einer Stelle. Vor jeder Arbeit an der Oberfläche lesen, nach jeder
+neuen Rückmeldung ergänzen: Regel oben anpassen, Eintrag unten im Verlauf. Widerspricht Neues einer alten Regel, gilt das
+Neue, und die alte Regel wird ersetzt.
+
+Stand: 23.12.2026
+
+## Was gilt
+
+### Karten und Bilder
+- Bilder statt reinem Text: Staples, Combos, Ash-Prio und Verlauf sollen auf einen Blick erkennbar sein.
+- Karten nicht einrahmen. Nur der Text darunter bekommt Farbe: Starter grün, Handtrap blau.
+- Die Kartenansicht im Deck-Fenster bleibt, wie sie ist. Lebendiger werden darf nur, was darum herum liegt.
+- Fehlende Kartenbilder sind ein Fehler, kein Stil.
+
+### Knöpfe
+- Deutlich umrandet, klar vom Hintergrund und voneinander getrennt. Das gilt auch für Reiter.
+- Man muss sehen, dass etwas anklickbar ist. Groß genug, um nicht den falschen Knopf zu treffen.
+- Knöpfe nebeneinander: etwa gleich groß und auf gleicher Höhe.
+- Eine Auswahl zeigt alle Möglichkeiten nebeneinander, statt sich bei jedem Klick weiterzuschalten.
+- Höchstens ein heller Hauptknopf je Ansicht.
+- Die Schrift bleibt beim Klicken lesbar (sie wurde einmal schwarz).
+- Selten gebrauchte Knöpfe gehören in die Optionen. Was niemand braucht, kommt ganz weg.
+
+### Farben
+- Dunkel, in allen Fenstern gleich, auch in Meldungen, Menüs und Scrollleisten.
+- Grün, Blau, Gelb und Rot haben feste Bedeutungen und sind keine Dekoration.
+- Die Farbe des Decks prägt Köpfe, Verlauf und Leiste.
+- Weiche Farbübergänge und Leuchten gefallen, aber nur als Wahl: „Plasma-Pink“ und „Glut“ stehen in den Optionen,
+  „Standard“ bleibt die Voreinstellung.
+
+### Tray-Menü
+- Nur Symbole, keine Kartenbilder, keine kräftigen Farben.
+- Einzelne umrandete Knöpfe mit dunkel getöntem Symbolfeld (Entwurf J1).
+- Ein Schalter legt sich animiert um, das Menü bleibt dabei offen.
+
+### Yu-Gi-Oh-Stil
+- Erwünscht, aber dezent: Symbole auf kleinen Karten in den Farben der Kartenarten (Entwurf Y1).
+- Nicht gewählt: Schalter als umklappende Karte (Y2), Duellfeld mit Beschwörungskreis (Y3).
+
+### Text und Zahlen
+- Unnötigen Text weglassen und Platz sparen, aber gut lesbar bleiben.
+- Zahlen müssen sich selbst erklären; „was bedeuten die Zahlen?“ darf keine Frage sein.
+- Balken müssen genau zu den Prozenten passen.
+- Hinweise sind dezent, ohne Klickpflicht, und verschwinden wieder. Nur Warnungen und Fehler bleiben stehen.
+
+### Bewegung
+- Kleine, weiche Animationen beim Bedienen; Reaktion schon beim Drücken. Abschaltbar, ab Werk an.
+- Kein Flackern, Aufblitzen oder Ruckeln beim Öffnen und Wechseln; das Overlay verschwindet sofort, wenn es soll.
+- Keine Dauerschleifen.
+
+### Gesamteindruck
+- Hochwertig und lebendig, nicht „zu KI-mäßig“.
+- Vorbilder, die gefallen: Pinger (Animationen), Apple (Gruppen, Reaktion beim Drücken), Entwürfe aus Google Antigravity,
+  die Farben aus der DESIGN.md „Luro“.
+- Layout auch bei Master Duel im Fenster mit 1600 × 900 prüfen; dort war schon ein Knopf abgeschnitten.
+
+### So wird entschieden
+- Entwürfe als Bild neben dem heutigen Stand zeigen, meist drei Varianten, gern auch ganz andere Richtungen.
+- Erst nach der Wahl einbauen. Passende Design-Skills dabei benutzen.
+- Bei Tests keine sichtbaren Fenster.
+
+## Entscheidungen
+
+| Datum | Gewählt | Nicht gewählt oder entfernt |
+|---|---|---|
+| 22.12.2026 | Kartenwand mit Symbolleiste links, größere Karten | andere Grundstile |
+| 23.12.2026 | Richtung „Artwork“ für Köpfe, Verlauf, Winrate und Leiste | Spielmatte, Turnierliste |
+| 23.12.2026 | Fünf Ideen aus Pinger, neue Sieg/Niederlage-Anzeige | |
+| 23.12.2026 | Tray-Menü J1 mit zwei Apple-Ideen | Entwürfe A–I und K–N |
+| 23.12.2026 | Optionen O1: Gruppen mit gedämpften Farbkacheln | O2, O3 |
+| 23.12.2026 | Y1: Symbole auf kleinen Karten | Y2, Y3 |
+| 23.12.2026 | Grüne Meldungen verschwinden nach 10 Sekunden | „Diagnose kopieren“ entfernt |
+| 23.12.2026 | G2 als „Plasma-Pink“, G3 als „Glut“, beide wählbar | G1 |
+
+## Verlauf der Rückmeldungen
+
+- **26.09.2026** Tempo: Auswahl statt Durchschalten, größer, erkennbar anklickbar.
+- **02.10.2026** Alle Fenster und Knöpfe umranden, einheitliche Umrandung, Fehlerfenster dunkel. Animation abschaltbar. „2. Zug“
+  nur auf Wunsch einblenden.
+- **03.10.2026** Optionen nach Thema sortieren, Knöpfe nebeneinander. Fenster zum Fortsetzen hatte falsche Farben.
+- **04.10.2026** Staples lieber mit Bildern. Ruckler beim Öffnen des Matchup-Fensters.
+- **08.10.2026** Startmeldung dezent am unteren Rand statt mit Knopf.
+- **11.–13.10.2026** Ash-Prio und Combos mit Bildern. Scrollleiste in jedem Fenster anpassen. „x3“ bei der Starthand unnötig.
+- **14.10.2026** Combos-Knopf auf kleinem Bildschirm abgeschnitten, Pfeile verrutscht. Fenster ging dreimal kurz auf und zu.
+- **16.10.2026** Platz sparen, Text kürzen, lesbarer machen. Menü dunkel, Knöpfe größer, umrandet und etwa gleich groß.
+  „Kalibrieren“ in die Optionen.
+- **01.11.2026** Reiter und alle Knöpfe einrahmen. Drei Vorschläge mit Vorschau zur Auswahl.
+- **22.12.2026** Karten nicht einrahmen, Balken und Prozente stimmten nicht überein, Schrift wurde beim Klick schwarz. Reiter
+  weicher, kleine Animationen. Kartenwand gefällt, Artwork gefällt, Kartenansicht bleibt.
+- **23.12.2026** Zahlen im Verlauf nicht selbsterklärend. Klick auf „Side“ hakte. Tray: Menü offen lassen, Schalter
+  animieren, Knöpfe klarer trennen, nur Symbole, keine so starken Farben. Mehr Yu-Gi-Oh-Stil. Statustext blieb stehen.
+  Farbübergänge aus „Luro“ gefallen.
+
+## Offen
+
+- Referenzen für starke Yu-Gi-Oh-Designs sind gesucht; die besten sollen in einen Design-Skill.
+- React Bits und Canvas UI liegen als Ideenquelle in `C:\Users\Raijn\design-referenzen` (Web-Code, nicht direkt in Tkinter
+  nutzbar; Lizenz MIT mit Commons Clause: Bausteine nicht weiterverkaufen oder weitergeben, auch nicht umgeschrieben).
