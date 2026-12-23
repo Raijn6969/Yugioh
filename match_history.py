@@ -48,7 +48,7 @@ OFFLINE_PAUSE = 600.0  # Sekunden: nach einem Netzfehler beim Nachschlagen neuer
 FREE, RANKED, ROOM, RATING = 1, 3, 10, 19
 GAME_MODES = {1: "Frei", 3: "Ranked", 4: "Turnier", 10: "Raum", 11: "Exhibition", 12: "Duelist Cup", 13: "Event",
               14: "Team", 15: "Duel Trial", 16: "WCS", 17: "Versus", 18: "WCS-Finale", 19: "Rating", 20: "RDC",
-              21: "Dice Rally"}
+              21: "Dice Rally", 27: "Event"}
 MAIN_DECK_MODES = (FREE, RANKED, ROOM)  # Modi mit dem normal gewählten Deck (andere: Event-/Leih-Decks)
 # Ergebnis (Enum ResultType) und Spielende (Enum FinishType, Auswahl)
 WIN, LOSS, DRAW = 1, 2, 3
