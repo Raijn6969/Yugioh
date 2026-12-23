@@ -115,6 +115,7 @@ def duel_menu(scale=1.0, edge=(205, 253, 4), tile=31):
     draw.rounded_rectangle((100, 100, 559, 295), 14, fill=(8 + tile, 3 + tile, 16 + tile))
     draw.rectangle((115, 328, 560, 420), fill=(139, 147, 4))
     draw.rectangle((124, 328, 545, 329), fill=edge)
+    draw.rectangle((20, 250, 22, 400), fill=edge)  # Rand einer Rang-Kachel links daneben
     return np.asarray(image.resize((round(700 * scale), round(500 * scale)), Image.BILINEAR))
 
 

@@ -45,8 +45,9 @@ def deck_tile(pixels: np.ndarray, scale: float) -> Optional[Tuple[int, int, int,
     r, g, b = pixels[..., 0], pixels[..., 1], pixels[..., 2]
     edge = (g > 190) & (b < 60) & (r > 130) & (r < 235)
     for y in np.flatnonzero(edge.sum(1) > .9 * TILE_EDGE * scale):
-        xs = np.flatnonzero(edge[y])
-        if xs[-1] - xs[0] > 1.1 * TILE_EDGE * scale:
+        xs = np.flatnonzero(edge[y])  # links daneben leuchten auf derselben Höhe die Rang-Kacheln: längstes Stück
+        xs = max(np.split(xs, np.flatnonzero(np.diff(xs) > 4) + 1), key=len)
+        if not .9 * TILE_EDGE * scale <= len(xs) <= 1.1 * TILE_EDGE * scale:
             continue
         x1, y1, x2, y2 = (round(start + v * scale) for start, v in zip((xs[0], y, xs[0], y), DECK_TILE))
         near = max(3, round(5 * scale))  # so weit neben dem Rand wird verglichen
