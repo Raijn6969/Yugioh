@@ -22,7 +22,8 @@ import foil
 import glow
 import motion
 from debug_log import dlog
-from window_style import BAD, BG, EDGE, GOOD, PANEL, SIZE_SMALL, SIZE_TEXT, TEXT, WARN, font, show_tip
+from window_style import (BAD, BG, EDGE, FONT_STRONG, GOOD, PANEL, SIZE_SMALL, SIZE_TEXT, TEXT, WARN, font,
+                          show_tip)
 
 SOFT = "#cfd1d5"                        # Nebentext auf farbigem Grund (heller als MUTED)
 LOSS = "#d8473a"                        # Fläche für Niederlagen (BAD ist nur Schrift: neben Grün zu ähnlich hell)
@@ -412,7 +413,8 @@ class BannerText:
         self.banner.coords(self.plate, box[0] - pad, box[1] - 1)
 
     def _glares(self, box: tuple) -> bool:
-        """Unter 4,5:1 an irgendeiner Stelle hinter dem Text? Nur die leuchtenden Paletten haben helle Kerne."""
+        """An irgendeiner Stelle zu wenig Kontrast (4,5:1, kräftige Schrift 3:1)? Nur die leuchtenden Paletten haben
+        helle Kerne."""
         picture = self.banner.picture
         if not glow.ON or picture is None:
             return False
@@ -420,7 +422,7 @@ class BannerText:
         if not behind.width or not behind.height:
             return False
         ink = luminance(Image.new("RGB", (1, 1), self._values["fg"]))[0, 0]
-        return (ink + .05) / (luminance(behind).max() + .05) < 4.5
+        return (ink + .05) / (luminance(behind).max() + .05) < (3 if self._values["font"][0] == FONT_STRONG else 4.5)
 
 
 class Banner(tk.Canvas):
