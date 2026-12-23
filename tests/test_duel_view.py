@@ -178,6 +178,21 @@ class DuelViewTest(unittest.TestCase):
         panel.close()
         self.assertIsNone(panel.duel)
 
+    def test_opponent_name_is_never_shown(self):
+        view = self.view([entry(1)], replay=True)
+        view.replay.names[:] = ["Ich", "Fremder"]   # my_id 0
+        view.draw()
+        view._open_pile_inspector("Friedhof", [], 1)
+        stack, texts = [view._pile_inspector], self.texts(view)
+        while stack:
+            widget = stack.pop()
+            stack += widget.winfo_children()
+            if isinstance(widget, tk.Label):
+                texts.append(widget.cget("text"))
+        self.assertIn("Ich", texts)
+        self.assertIn("Gegner", texts)
+        self.assertFalse([t for t in texts if "Fremder" in t])
+
     def test_pile_inspector_open_and_close(self):
         view = self.view([entry(1)], replay=True)
         cards = [{"uid": 10, "card": 101, "team": 0}]

@@ -1590,7 +1590,8 @@ class DuelView:
         me, opp = replay.my_id, 1 - replay.my_id
         for team, row, color in ((opp, "opp_hand", BAD), (me, "my_hand", MUTED)):
             x, y = cols[0], rows[row] + (ch if row == "my_hand" else int(ch * OPP_HAND)) // 2
-            c.create_text(x, y - int(10 * s), text=names[team] if team < len(names) else "", fill=color,
+            name = "Gegner" if team == opp else names[team]   # Gegnernamen werden nie angezeigt
+            c.create_text(x, y - int(10 * s), text=name, fill=color,
                           font=self.font_small_bold, anchor="w")
             c.create_text(x, y + int(10 * s), text=f"LP {lp.get(str(team), '–')}", fill=TEXT, font=self.font_head,
                           anchor="w")
@@ -1662,7 +1663,8 @@ class DuelView:
         s = self.s
         replay = self.replay
         is_mine = (team == replay.my_id)
-        team_name = (replay.names[team] if team < len(replay.names) and replay.names[team]
+        # Gegnernamen werden nie angezeigt
+        team_name = (replay.names[team] if is_mine and team < len(replay.names) and replay.names[team]
                      else ("Du" if is_mine else "Gegner"))
 
         win = tk.Toplevel(self.win, bg=BG)
@@ -1678,7 +1680,7 @@ class DuelView:
 
         header = tk.Frame(win, bg=BG)
         header.pack(fill=tk.X, padx=(int(15 * s), int(8 * s)), pady=int(8 * s))
-        _make_draggable(win, header)
+        _make_draggable(win, [header])
         tk.Label(header, text=title, fg=TEXT, bg=BG, font=self.font_head, padx=0).pack(side=tk.LEFT)
         count = f"{len(card_list)} {'Karte' if len(card_list) == 1 else 'Karten'}"
         tk.Label(header, text=f"{team_name}, {count}, die letzte oben", fg=MUTED, bg=BG, font=self.font_small).pack(
