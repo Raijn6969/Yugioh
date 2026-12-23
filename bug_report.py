@@ -26,7 +26,6 @@ import time
 import zipfile
 from typing import Iterable, List, Optional, Tuple
 
-import win_api
 from app_paths import APP_DIR, APP_VERSION, CONFIG_FILE, DATA_DIR, LOG_FILE
 from deck_export import downloads_dir
 
