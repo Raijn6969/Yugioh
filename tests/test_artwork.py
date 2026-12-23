@@ -1,0 +1,108 @@
+"""Artwork-Stil: Deckfarbe, Bildstreifen, Hintergrund-Rechner und die Hauptleiste (status_bar)."""
+
+import os
+import tempfile
+import time
+import tkinter as tk
+import unittest
+from unittest import mock
+
+from PIL import Image
+
+import artwork
+import motion
+from status_bar import StatusBar
+from window_style import GOOD, TEXT, WARN
+
+
+class ArtworkTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        for name, color in (("1", (30, 190, 200)), ("2", (30, 180, 190)), ("3", (120, 120, 120))):
+            self.card(name, color)
+
+    def card(self, name, color):
+        Image.new("RGB", (268, 391), color).save(os.path.join(self.folder, name + ".jpg"))
+
+    def tk_root(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        return root
+
+    @staticmethod
+    def pump(root, until, seconds=3.0):
+        end = time.time() + seconds
+        while not until() and time.time() < end:
+            root.update()
+            time.sleep(0.005)
+        return until()
+
+    def test_deck_color_follows_the_pictures(self):
+        light, dark = artwork.deck_color(("1", "2"), self.folder)
+        red, green, blue = (int(light[i:i + 2], 16) for i in (1, 3, 5))
+        self.assertGreater(min(green, blue), red)                                   # türkise Karten → türkises Deck
+        self.assertLess(int(dark[1:3], 16), 90)
+        self.assertEqual(artwork.deck_color(("3",), self.folder), artwork.NEUTRAL)  # graue Karte hat keine Farbe
+        self.assertEqual(artwork.deck_color(("99",), self.folder), artwork.NEUTRAL)
+
+    def test_strips_fade_to_the_left_and_fill_the_right(self):
+        band = artwork.strips(("1", "2"), (300, 60), 118, 24, (0, .48), self.folder)
+        self.assertEqual((band.size, band.getpixel((0, 30))[3], band.getpixel((299, 30))[3]), ((300, 60), 0, 255))
+        self.assertEqual(artwork.strips(("99",), (300, 60), 118, 24, (0, .48), self.folder).getbbox(), None)
+
+    def test_painter_delivers_again_when_a_missing_picture_arrived(self):
+        root, results = self.tk_root(), []
+        painter = artwork.Painter(root, self.folder)
+        self.addCleanup(painter.close)
+
+        def download(codes, folder):
+            self.card("7", (200, 30, 30))
+            return len(codes)
+        with mock.patch.object(artwork.card_images, "download", side_effect=download) as load:
+            painter.want(("t", "7"), ["7"], lambda: artwork.art("7", self.folder) is not None, results.append)
+            self.assertTrue(self.pump(root, lambda: len(results) == 2))
+        self.assertEqual(results, [False, True])
+        load.assert_called_once()
+        painter.want(("t", "7"), ["7"], self.fail, results.append)  # fertig: sofort und ohne neu zu rechnen
+        self.assertEqual(len(results), 3)
+
+    def test_bar_picture_gets_its_color_with_the_import(self):
+        root = self.tk_root()
+        with mock.patch.object(artwork.card_images, "FOLDER", self.folder):
+            bar = StatusBar(root, 1.0, lambda: None)
+        bar.folder = bar.painter.folder = self.folder
+        bar.pack(fill=tk.BOTH, expand=True)
+        root.geometry("400x68")
+        bar.config(height=68)
+        bar.show_deck(("1", "2"))
+        self.assertTrue(self.pump(root, lambda: bar.picture is not None))
+        colored = bar.picture.getpixel((390, 40))
+        running = [True]
+        bar.begin_import()
+        self.assertNotEqual(bar.picture.getpixel((390, 40)), colored)
+        bar.progress(.5, lambda: running[0])
+        self.assertTrue(self.pump(root, lambda: bar.share == .5))
+        self.assertTrue(bar.meter.winfo_manager())
+        self.assertEqual(bar.light is not None, motion.enabled())
+        bar.progress(.2, lambda: running[0])  # die Kontrolle am Ende zählt neu: das Bild bleibt farbig
+        self.pump(root, lambda: False, .4)
+        self.assertEqual(bar.share, .5)
+        running[0] = False
+        bar.end()
+        self.assertEqual((bar.picture.getpixel((390, 40)), bar.light, bar.meter.winfo_manager()), (colored, None, ""))
+
+    def test_bar_shows_signs_and_the_reminder(self):
+        root = self.tk_root()
+        bar = StatusBar(root, 1.0, lambda: None)
+        bar.state("Match History öffnen", WARN, "bell", "3 Gegner-Decks fehlen")
+        self.assertEqual((bar.emblem.kind, bar.detail.cget("text"), bar.look.pictures and bar.look.codes),
+                         ("bell", "3 Gegner-Decks fehlen", ()))
+        bar.state("Fertig", GOOD, "good")
+        bar.state("Bereit", TEXT, None)
+        self.assertEqual((bar.emblem.kind, bar.detail.cget("text"), bar.look.ground), (None, "", None))
+
+
+if __name__ == "__main__":
+    unittest.main()

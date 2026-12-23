@@ -570,7 +570,7 @@ class OverlayTest(unittest.TestCase):
         width = root.winfo_width()
 
         def shown():
-            return bool(app._btn_frame.winfo_manager()), bool(app._alert_row.winfo_manager())
+            return bool(app.start_btn.winfo_manager()), bool(app._alert_buttons[0].winfo_manager())
         app._repair_check = lambda text: None
         app._warn_memory_changed(["Foo"])
         root.update()
@@ -596,7 +596,7 @@ class OverlayTest(unittest.TestCase):
         self.assertEqual((app.meter.value, app.status_label.cget("text")), (0.5, "Ash Blossom"))
         app.is_running = False
         app._set_buttons(tk.NORMAL)
-        self.assertEqual((app.meter.value, app.meter.cget("bg"), app._pulse_tween), (0.0, Overlay.BG, None))
+        self.assertEqual((app.meter.value, app.meter.winfo_manager(), app.bar.light), (0.0, "", None))
 
     def test_fallback_of_an_export_opens_the_popup_afterwards(self):
         root, app = self.memory_app()
@@ -878,7 +878,7 @@ class DarkDialogTest(unittest.TestCase):
         self.root.update()
         self.assertEqual(win.cget("bg"), dark_dialog.BG)
         frame.assert_called_once_with(win)  # Goldrand + runde Ecken wie das Overlay
-        texts = [w for w in win.winfo_children()[1].winfo_children() if isinstance(w, tk.Frame)]
+        texts = [w for w in win.body.winfo_children() if isinstance(w, tk.Frame)]
         list_text = texts[0].winfo_children()[0].get("1.0", "end")
         self.assertIn("• Karte 14 (1x fehlend)", list_text)
         self.assertTrue(any(isinstance(w, DarkScrollbar) for w in texts[0].winfo_children()))  # > 10 Karten
@@ -1002,7 +1002,7 @@ class DarkDialogTest(unittest.TestCase):
             before = app.status_label.cget("text")
             app.extras = mock.Mock()
             app._extras_status("Deck wird gescannt …", Overlay.INFO)
-            app._on_extras_scan_done(mock.Mock(), "", 0)
+            app._on_extras_scan_done(mock.Mock(cards=[]), "", 0)
             deck_window_status = app.extras.set_status.call_args.args[0]
             leiste = app.status_label.cget("text")
             app.extras = None

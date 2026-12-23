@@ -1,46 +1,57 @@
 """
 Dunkle Hinweis- und Auswahlfenster im Stil des Overlays (statt der hellen Windows-Messagebox).
-Ohne Windows-Titelleiste wie das Overlay; verschiebbar an der Kopfzeile. show_message schließt mit OK,
+Oben eine Kante in der Farbe der Meldung, links ihr Zeichen, unten abgesetzt die Knöpfe. Ohne Windows-Titelleiste wie
+das Overlay; verschiebbar an allem über der Fußzeile. show_message schließt mit OK,
 Enter oder Escape; ask_choice wartet auf einen der Buttons (Escape = abbrechen). show_toast ist ein kurzer Hinweis
 ohne Button über der Taskleiste, der von selbst verschwindet.
 """
 
 import tkinter as tk
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from PIL import ImageTk
+
+import artwork
+import card_images
 from dark_scrollbar import DarkScrollbar
 from rounded_button import RoundedButton
-from window_style import (SIZE_TEXT, SIZE_TITLE, font as window_font, BAD, BG, GOOD, INFO, MUTED, RAIL, TEXT, WARN,
-                          apply_frame, no_activate)
+from window_style import (SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, font as window_font, BAD, BG, GOOD, LINE, MUTED, PANEL, RAIL,
+                          TEXT, WARN, apply_frame, no_activate)
 import win_api
 
 
-# Art → Farbe des Punkts vor dem Titel
+# Art → (Farbe der Kante, Zeichen neben dem Titel)
 KINDS = {
-    "info": GOOD,
-    "warning": WARN,
-    "error": BAD,
-    "question": INFO,
+    "info": (GOOD, "good"),
+    "warning": (WARN, "warning"),
+    "error": (BAD, "error"),
+    "question": (TEXT, "question"),
 }
 MAX_LIST_LINES = 10  # Längere Listen bekommen eine Scrollleiste
+CARD = (42, 61)      # Kartenbild neben einer betroffenen Karte
+MAX_CARDS = 6        # bis hierhin mit Bild, sonst als Liste
 TOAST_MS = 5000      # so lange bleibt show_toast stehen
 
 
 def show_message(master: tk.Misc, title: str, message: str, kind: str = "info",
                  items: Optional[List[str]] = None, notes: Optional[List[str]] = None,
                  wait: bool = True,
-                 actions: Sequence[Tuple[str, Callable[[], Optional[str]]]] = ()) -> tk.Toplevel:
+                 actions: Sequence[Tuple[str, Callable[[], Optional[str]]]] = (),
+                 pictures: Optional[Dict[str, str]] = None) -> tk.Toplevel:
     """
     Zeigt ein dunkles Hinweisfenster. `items` (z.B. fehlende Karten) erscheinen als Liste,
     `notes` als "Hinweise" darunter. Mit wait=True blockiert der Aufruf bis zum Schließen
     (wie messagebox), der Rest des Programms bleibt dabei bedienbar.
     `actions`: zusätzliche Buttons [(Text, Funktion)] links neben OK/Schließen. Die Funktion darf
-    einen Text zurückgeben (z.B. "Gespeichert: …"), der unter den Buttons erscheint.
+    einen Text zurückgeben (z.B. "Gespeichert: …"), der über den Buttons erscheint.
+    `pictures`: Kartenname → Passcode; wenige Karten (Einträge wie "Name (1x fehlend)") stehen dann mit Bild da.
     """
-    accent = KINDS.get(kind, KINDS["info"])
+    accent = KINDS.get(kind, KINDS["info"])[0]
     win, body, scale, font, font_bold, wrap = _window(master, title, message, kind)
 
-    if items:
+    if items and pictures and len(items) <= MAX_CARDS:
+        _card_list(body, items, pictures, scale)
+    elif items:
         _bullet_list(body, items, fg=TEXT, font=font, scale=scale)
     if notes:
         tk.Label(body, text="Hinweise", fg=accent, bg=BG, font=font_bold,
@@ -49,18 +60,17 @@ def show_message(master: tk.Misc, title: str, message: str, kind: str = "info",
             tk.Label(body, text=f"• {note}", fg=MUTED, bg=BG, font=font, wraplength=wrap,
                      justify=tk.LEFT, anchor="w").pack(fill=tk.X, pady=1)
 
-    buttons = tk.Frame(win, bg=BG)
-    buttons.pack(anchor="e", padx=int(12 * scale), pady=(0, int(14 * scale)))
+    buttons = _footer(win, scale, "Enter oder Esc schließt")
     button_size = dict(font=window_font(SIZE_TEXT, scale, bold=True), padx=int((14 if actions else 28) * scale),
                        pady=int(5 * scale))
-    feedback = tk.Label(win, text="", fg=MUTED, bg=BG, font=font, wraplength=wrap, justify=tk.LEFT)
+    feedback = tk.Label(body, text="", fg=MUTED, bg=BG, font=font, wraplength=wrap, justify=tk.LEFT)
     win.action_buttons = []
     for label, func in actions:
         def run(func=func):
             text = func()
             if text:
                 feedback.config(text=text)
-                feedback.pack(padx=int(16 * scale), pady=(0, int(12 * scale)))
+                feedback.pack(anchor="w", pady=(int(10 * scale), 0))
         button = RoundedButton(buttons, text=label, command=run, role="primary", **button_size)
         button.pack(side=tk.LEFT, padx=int(5 * scale))
         win.action_buttons.append(button)
@@ -89,8 +99,7 @@ def ask_choice(master: tk.Misc, title: str, message: str,
         result["value"] = value
         win.destroy()
 
-    buttons = tk.Frame(win, bg=BG)
-    buttons.pack(anchor="e", padx=int(12 * scale), pady=(0, int(14 * scale)))
+    buttons = _footer(win, scale, "Esc schließt")
     win.choice_buttons = []
     for label, value, role in choices:
         button = RoundedButton(buttons, text=label, command=lambda v=value: choose(v), role=role,
@@ -132,39 +141,59 @@ def show_toast(master: tk.Misc, text: str, duration_ms: int = TOAST_MS) -> tk.To
 
 
 def _window(master: tk.Misc, title: str, message: str, kind: str):
-    """Fenster mit Kopfzeile (Punkt, Titel) und Text. Returns: win, body, scale, Schriften, Umbruch."""
+    """Fenster mit Farbkante, Zeichen, Titel und Text. Returns: win, body, scale, Schriften, Umbruch."""
     scale = max(1.0, master.winfo_screenheight() / 1080.0)
     text_font = window_font(SIZE_TEXT, scale)
     font_bold = window_font(SIZE_TITLE, scale, bold=True)
-    wrap = int(440 * scale)
+    wrap = int(400 * scale)
+    color, sign = KINDS.get(kind, KINDS["info"])
 
     win = tk.Toplevel(master, bg=BG)
     win.overrideredirect(True)
     win.wm_attributes("-topmost", True)
     win.title(title)
 
-    # Kopfzeile: Punkt in der Farbe der Art, Titel – zum Verschieben anfassen
-    header = tk.Frame(win, bg=BG)
-    header.pack(fill=tk.X, padx=int(16 * scale), pady=(int(14 * scale), 0))
-    dot = int(9 * scale)
-    mark = tk.Canvas(header, width=dot, height=dot, bg=BG, highlightthickness=0, bd=0)
-    mark.create_oval(0, 0, dot - 1, dot - 1, fill=KINDS.get(kind, KINDS["info"]), width=0)
-    mark.pack(side=tk.LEFT, padx=(0, int(8 * scale)))
-    tk.Label(header, text=title, fg=TEXT, bg=BG, font=font_bold, padx=0).pack(side=tk.LEFT)
-    _make_draggable(win, header)
-
-    body = tk.Frame(win, bg=BG, padx=int(16 * scale))
-    body.pack(fill=tk.BOTH, expand=True, pady=(int(6 * scale), int(14 * scale)))
+    win.edge = tk.Canvas(win, height=int(4 * scale), width=1, bg=color, highlightthickness=0, bd=0)
+    win.edge.pack(fill=tk.X)
+    main = tk.Frame(win, bg=BG)
+    main.pack(fill=tk.BOTH, expand=True, padx=int(18 * scale), pady=(int(14 * scale), int(16 * scale)))
+    size = int(32 * scale)
+    mark = tk.Canvas(main, width=size, height=size, bg=BG, highlightthickness=0, bd=0)
+    mark.pack(side=tk.LEFT, anchor="n")
+    win.emblem = artwork.Emblem(mark, 0, 0, size)
+    win.emblem.show(sign)
+    win.body = body = tk.Frame(main, bg=BG)
+    body.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(int(16 * scale), 0))
+    heading = tk.Label(body, text=title, fg=TEXT, bg=BG, font=font_bold, padx=0, wraplength=wrap, justify=tk.LEFT,
+                       anchor="w")
+    heading.pack(fill=tk.X)
+    handles = [win.edge, main, mark, body, heading]
     if message:
-        tk.Label(body, text=message, fg=TEXT, bg=BG, font=text_font, wraplength=wrap,
-                 justify=tk.LEFT, anchor="w").pack(fill=tk.X)
+        handles.append(tk.Label(body, text=message, fg=artwork.SOFT, bg=BG, font=text_font, wraplength=wrap, padx=0,
+                                justify=tk.LEFT, anchor="w"))
+        handles[-1].pack(fill=tk.X, pady=(int(4 * scale), 0))
+    _make_draggable(win, handles)
     return win, body, scale, text_font, font_bold, wrap
+
+
+def _footer(win: tk.Toplevel, scale: float, hint: str) -> tk.Frame:
+    """Abgesetzte Fußzeile: links die Tasten, rechts Platz für die Knöpfe. Returns: Rahmen für die Knöpfe."""
+    tk.Frame(win, bg=LINE, height=1).pack(fill=tk.X)
+    foot = tk.Frame(win, bg=RAIL)
+    foot.pack(fill=tk.X)
+    tk.Label(foot, text=hint, fg=MUTED, bg=RAIL, font=window_font(SIZE_SMALL, scale), padx=0).pack(
+        side=tk.LEFT, padx=(int(18 * scale), int(24 * scale)))
+    buttons = tk.Frame(foot, bg=RAIL)
+    buttons.pack(side=tk.RIGHT, padx=int(8 * scale), pady=int(9 * scale))
+    return buttons
 
 
 def _show(master: tk.Misc, win: tk.Toplevel, wait: bool) -> None:
     _center_on_screen(win)
     apply_frame(win)  # runde Ecken und Rand wie das Overlay
     win.focus_force()
+    if hasattr(win, "edge"):
+        artwork.sweep(win.edge, 1100)  # einmal Licht über die Kante
     if wait:
         win.grab_set()
         master.wait_window(win)
@@ -185,7 +214,34 @@ def _bullet_list(parent: tk.Misc, items: List[str], fg: str, font, scale: float)
         text.config(yscrollcommand=bar.set)
 
 
-def _make_draggable(win: tk.Toplevel, handle: tk.Widget) -> None:
+def _card_list(parent: tk.Misc, items: List[str], pictures: Dict[str, str], scale: float) -> None:
+    """Betroffene Karten zu zweit nebeneinander: Bild, Name und was nicht stimmt."""
+    grid = tk.Frame(parent, bg=BG)
+    grid.pack(fill=tk.X, pady=(int(12 * scale), 0))
+    size, painter = tuple(int(v * scale) for v in CARD), artwork.Painter(grid)
+    grid.bind("<Destroy>", lambda e: painter.close() if e.widget is grid else None)
+    for i, item in enumerate(items):
+        name, _, problem = item.rpartition(" (") if " (" in item else (item, "", "")
+        cell = tk.Frame(grid, bg=BG)
+        cell.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, int(16 * scale)), pady=(0, int(8 * scale)))
+        picture = tk.Canvas(cell, width=size[0], height=size[1], bg=PANEL, highlightthickness=0, bd=0)
+        picture.pack(side=tk.LEFT, anchor="n")
+        words = tk.Frame(cell, bg=BG)
+        words.pack(side=tk.LEFT, padx=(int(9 * scale), 0))
+        for text, color, text_font in ((name, TEXT, window_font(SIZE_TEXT, scale, bold=True)),
+                                       (problem.rstrip(")"), WARN, window_font(SIZE_SMALL, scale))):
+            tk.Label(words, text=text, fg=color, bg=BG, font=text_font, wraplength=int(140 * scale), justify=tk.LEFT,
+                     anchor="w", padx=0, pady=0).pack(fill=tk.X)
+        code = pictures.get(name)
+        if code:
+            def show(image, picture=picture) -> None:
+                if image is not None:
+                    picture.photo = ImageTk.PhotoImage(image, master=picture)
+                    picture.create_image(0, 0, image=picture.photo, anchor="nw")
+            painter.want(("card", code, size), [code], lambda code=code: card_images.load_resized(code, size), show)
+
+
+def _make_draggable(win: tk.Toplevel, handles: Sequence[tk.Widget]) -> None:
     offset = {}
 
     def start(event):
@@ -194,7 +250,7 @@ def _make_draggable(win: tk.Toplevel, handle: tk.Widget) -> None:
     def move(event):
         win.geometry(f"+{event.x_root - offset['x']}+{event.y_root - offset['y']}")
 
-    for widget in [handle] + list(handle.winfo_children()):
+    for widget in handles:
         widget.bind("<ButtonPress-1>", start)
         widget.bind("<B1-Motion>", move)
 
