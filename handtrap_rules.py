@@ -45,6 +45,7 @@ NEEDS_OWN_CARD = re.compile(r"you control(?! no)")
 # Feste Einstufungen für Karten, die die Regeln nicht richtig erkennen (Namen wie bei YGOPRODeck)
 CURATED = {
     "Ghost Sister & Spooky Dogwood": (True, "abwerfen: Lebenspunkte für jede Beschwörung des Gegners"),
+    "Evenly Matched": (False, "Falle – aus der Hand nur in deinem eigenen Zug (Ende der Battle Phase)"),
 }
 
 

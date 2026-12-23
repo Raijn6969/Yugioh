@@ -12,7 +12,7 @@ Ritual Monster)".
 import re
 from typing import List, NamedTuple, Optional, Tuple
 
-RULES_VERSION = 4  # Erhöhen, wenn sich die Regeln ändern (gespeicherte Ergebnisse werden dann neu berechnet)
+RULES_VERSION = 5  # Erhöhen, wenn sich die Regeln ändern (gespeicherte Ergebnisse werden dann neu berechnet)
 EXTRA_FRAMES = ("fusion", "synchro", "xyz", "link")
 
 
@@ -60,6 +60,8 @@ BLOCKERS = (
 )
 # Kosten, die ein weiteres Monster brauchen ("Tribute 1 Tuner"); "you can also Tribute" ist freiwillig
 COST_BLOCKERS = re.compile(r"(?<!also )\btribute (?:1|one|2|two)\b")
+# "Activate 1 of these effects, but skip your next Battle Phase …": eine Einschränkung, keine Kosten
+RESTRICTION = re.compile(r",? but (?:you )?(?:skip|cannot|can't)[^;]*")
 # Effekte, die direkt aus der Hand gehen (Monster muss dafür nicht aufs Feld)
 HAND_COSTS = ("discard this card", "this card from your hand", "reveal this card", "if this card is in your hand",
               "(from your hand)", "this card in your hand")
@@ -208,6 +210,7 @@ def classify(card_type: str, frame: str, desc: str, level: Optional[int] = None,
     for sentence, from_hand in candidates:
         low = sentence.lower()  # gleiche Länge wie sentence → Positionen passen zur Originalschreibung
         condition, cost, effect_low, start = _split_effect(low)
+        cost = RESTRICTION.sub("", cost)
         hit = next(((kind, pattern) for kind, pattern in signals if pattern.search(effect_low)), None)
         if hit is None or _condition_blocked(condition) or _blocked(cost) or COST_BLOCKERS.search(cost):
             continue
