@@ -27,7 +27,8 @@ _RAINBOW = np.array([colorsys.hls_to_rgb(i / 256, .54, 1) for i in range(256)], 
 
 class Frames:
     """Alle Lichtstände von `picture`; finish(Bild) setzt jedes an seinen Platz (Maske). Fertig ist beim Anlegen nur der
-    erste, der Rest kommt nebenher: erst jeder zweite (so viele zeigt der Durchlauf bei 144 Hz), dann die dazwischen."""
+    erste, der Rest kommt nebenher: erst jeder zweite (so viele zeigt der Durchlauf bei 144 Hz), dann die dazwischen.
+    Ohne Animation bleibt es beim ersten."""
 
     def __init__(self, picture: Image.Image, scale: float, finish: Callable[[Image.Image], Image.Image]):
         p = np.asarray(picture.convert("RGB"), np.float32) / 255
@@ -45,9 +46,15 @@ class Frames:
         self._ready[0] = self._ready[-1] = self._make(0)
         self._todo = iter([*range(2, COUNT - 1, 2), *range(1, COUNT - 1, 2)])
         self._lock, self._stopped = threading.Lock(), False
-        self.workers = [threading.Thread(target=self._work, daemon=True, name="foil") for _ in range(WORKERS)]
-        for worker in self.workers:
-            worker.start()
+        self.workers: List[threading.Thread] = []
+        self.start()
+
+    def start(self) -> None:
+        """Die übrigen Lichtstände rechnen lassen, falls sie jemand sehen kann."""
+        if motion.enabled() and not self.workers:
+            self.workers = [threading.Thread(target=self._work, daemon=True, name="foil") for _ in range(WORKERS)]
+            for worker in self.workers:
+                worker.start()
 
     def _work(self) -> None:
         while not self._stopped:
@@ -136,6 +143,7 @@ class Shine:
         if x < 0:
             self.rest()
         elif motion.enabled():
+            self.pictures.start()  # war die Animation beim Rechnen aus
             width, height = self.pictures.size
             target = ((x + y * LEAN) / (width + height * LEAN) - START) / SPAN
             if self._sweeping:
