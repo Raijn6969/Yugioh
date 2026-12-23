@@ -19,6 +19,7 @@ from PIL import Image, ImageTk
 
 import card_images
 import motion
+from card_list import clip_lines
 from dark_scrollbar import DarkScrollbar, bind_wheel
 from debug_log import dlog
 from rounded_button import shared_body
@@ -58,6 +59,7 @@ class _Item:
     def __init__(self, card: WallCard, index: int):
         self.card, self.index = card, index
         self.images: List[int] = []
+        self.name_id = None                # Kartenname, solange es kein Bild gibt
         self.group = f"stack{index}"
         self.drawn = None
         self.x = self.y = 0.0
@@ -182,12 +184,17 @@ class CardWall(tk.Frame):
 
     def _create(self, item: _Item) -> None:
         c, card = self.canvas, item.card
-        if card.extra:
-            item.images = [c.create_image(0, 0, tags=item.group, anchor="nw", image=self._photo(item, 0))]
-            return
         # hinterste Kopie zuerst: die vorderste sitzt unten links
         item.images = [c.create_image(0, 0, tags=item.group, anchor="nw", image=self._photo(item, 0))
-                       for _ in range(card.copies)]
+                       for _ in range(1 if card.extra else card.copies)]
+        if not os.path.exists(card_images.image_path(card.key, self.folder)):
+            width, height = self.extra_size if card.extra else self.size
+            name = clip_lines(card.name, width - int(4 * self.s), max(2, height // int(16 * self.s) - 1),
+                              shared_font(self, self.font_small).measure)
+            item.name_id = c.create_text(0, 0, tags=item.group, text=name, font=self.font_small, fill=TEXT,
+                                         justify=tk.CENTER)
+        if card.extra:
+            return
         item.tag_id = c.create_image(0, 0, tags=item.group, anchor="nw")
         item.tag_text = c.create_text(0, 0, tags=item.group, text="", font=self.font_strong, fill=INK)
         item.count_id = c.create_text(0, 0, tags=item.group, text=f"{card.copies}×", font=self.font_strong, fill=TEXT,
@@ -287,10 +294,13 @@ class CardWall(tk.Frame):
                 c.move(item.group, x - px, y - py)
             if (lift, fan) == (old_lift, old_fan):
                 return
+        width, height = self.extra_size if item.card.extra else self.size
+        offset = 0 if item.card.extra else STACK * s
+        if item.name_id is not None:  # mittig auf der vordersten Kopie
+            c.coords(item.name_id, x + width // 2, y + round(2 * offset) - lift + height // 2)
         if item.card.extra:
             c.coords(item.images[0], x, y - lift)
             return
-        offset = STACK * s
         for back, image in enumerate(reversed(item.images)):
             c.coords(image, x + round(back * (offset + fan)), y + round((2 - back) * offset) - lift)
         if previous is None:
@@ -409,6 +419,12 @@ class CardWall(tk.Frame):
         photo = self._photo(item, item.dim)
         for image in item.images:
             self.canvas.itemconfigure(image, image=photo)
+        if item.name_id is not None:
+            if (item.card.key, self.extra_size if item.card.extra else self.size) in self._pictures:
+                self.canvas.delete(item.name_id)
+                item.name_id = None
+            else:
+                self.canvas.itemconfigure(item.name_id, fill=self._dimmed(TEXT, item.dim))
 
     @staticmethod
     @lru_cache(maxsize=64)

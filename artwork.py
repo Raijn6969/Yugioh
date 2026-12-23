@@ -14,6 +14,7 @@ import time
 import tkinter as tk
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
+import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps, ImageTk
 
 import card_images
@@ -299,6 +300,16 @@ class Painter:
         self._job = self._start = None
 
 
+def luminance(picture: Image.Image) -> np.ndarray:
+    """Relative Helligkeit je Pixel (WCAG)."""
+    c = np.asarray(picture.convert("RGB"), np.float32) / 255
+    return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4) @ np.array([.2126, .7152, .0722], np.float32)
+
+
+def _rgba(color: str, alpha: int) -> tuple:
+    return (*(int(color[i:i + 2], 16) for i in (1, 3, 5)), alpha)
+
+
 # ── Zeichenfläche mit Bild ──
 class BannerText:
     """Text auf einem Banner, zu bedienen wie ein tk.Label (config/cget mit text, fg, textvariable, wraplength)."""
@@ -383,10 +394,11 @@ class BannerText:
             pass
 
     def on_picture(self) -> None:
-        """Reicht der Text über die Kartenbilder, kommt eine dunkle Fläche dahinter."""
+        """Reicht der Text über die Kartenbilder oder (leuchtende Paletten) auf zu hellen Grund, kommt eine dunkle
+        Fläche dahinter."""
         box = self.banner.bbox(self.item)
         hidden = self.banner.itemcget(self.item, "state") == tk.HIDDEN
-        if hidden or not self.cget("text") or not box or box[2] <= self.banner.edge:
+        if hidden or not self.cget("text") or not box or (box[2] <= self.banner.edge and not self._glares(box)):
             self.banner.itemconfigure(self.plate, state=tk.HIDDEN)
             return
         pad = int(5 * self.banner.s)
@@ -394,10 +406,21 @@ class BannerText:
         if self._photo is None or (self._photo.width(), self._photo.height()) != size:
             plate = Image.new("RGBA", size)
             ImageDraw.Draw(plate).rounded_rectangle([0, 0, size[0] - 1, size[1] - 1], int(4 * self.banner.s),
-                                                    fill=(23, 24, 26, 205))
+                                                    fill=_rgba(BG, 228) if glow.ON else (23, 24, 26, 205))
             self._photo = ImageTk.PhotoImage(plate, master=self.banner)
         self.banner.itemconfigure(self.plate, image=self._photo, state=tk.NORMAL)
         self.banner.coords(self.plate, box[0] - pad, box[1] - 1)
+
+    def _glares(self, box: tuple) -> bool:
+        """Unter 4,5:1 an irgendeiner Stelle hinter dem Text? Nur die leuchtenden Paletten haben helle Kerne."""
+        picture = self.banner.picture
+        if not glow.ON or picture is None:
+            return False
+        behind = picture.crop((max(0, box[0]), max(0, box[1]), min(picture.width, box[2]), min(picture.height, box[3])))
+        if not behind.width or not behind.height:
+            return False
+        ink = luminance(Image.new("RGB", (1, 1), self._values["fg"]))[0, 0]
+        return (ink + .05) / (luminance(behind).max() + .05) < 4.5
 
 
 class Banner(tk.Canvas):

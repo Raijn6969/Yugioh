@@ -116,6 +116,42 @@ class ArtworkTest(unittest.TestCase):
         self.assertTrue(self.pump(root, lambda: view.shine is None))
         self.assertEqual(view.itemcget(view._shine_item, "state"), "hidden")
 
+    def test_text_on_a_glowing_core_gets_a_plate(self):
+        root = self.tk_root()
+        root.geometry("400x43")
+        banner = artwork.Banner(root, 1.0, 43, width=400, folder=self.folder, loads=False)
+        banner.picture = Image.new("RGB", (400, 43), (69, 208, 236))  # heller Kern, noch ohne Kartenbilder darunter
+        label = banner.text(10, 10, fg="#a6a9b0")
+        label.config(text="Winrate 58 %")
+        self.assertEqual(banner.itemcget(label.plate, "state"), "hidden")   # Standard bleibt wie bisher
+        with mock.patch.object(artwork.glow, "ON", True):
+            label.config(text="Winrate 58 %")
+            self.assertEqual(banner.itemcget(label.plate, "state"), "normal")
+            plate = artwork.ImageTk.getimage(label._photo)
+            under = Image.new("RGBA", plate.size, (255, 255, 255, 255))     # schlechtester Grund
+            under.alpha_composite(plate)
+            behind = artwork.luminance(under)[plate.height // 2, plate.width // 2]
+            ink = artwork.luminance(Image.new("RGB", (1, 1), "#a6a9b0"))[0, 0]
+            self.assertGreaterEqual((ink + .05) / (behind + .05), 4.5)
+            banner.picture = Image.new("RGB", (400, 43), (20, 20, 20))
+            label.config(text="Winrate 58 %")
+            self.assertEqual(banner.itemcget(label.plate, "state"), "hidden")
+
+    def test_foil_without_animation_computes_only_the_resting_picture(self):
+        noise = Image.effect_noise((60, 40), 60).convert("RGB")
+        self.addCleanup(motion.set_enabled, motion.enabled())
+        motion.set_enabled(False)
+        pictures = foil.Frames(noise, 1.0, lambda p: p)
+        self.assertEqual(pictures.workers, [])
+        self.assertEqual(pictures.nearest(foil.COUNT // 2) % (foil.COUNT - 1), 0)
+        shine = foil.Shine(self.tk_root(), noise, pictures, lambda picture: None)
+        self.addCleanup(shine.stop)
+        motion.set_enabled(True)
+        shine.follow(30, 20)                                              # wieder an: jetzt kommt der Rest nach
+        for worker in pictures.workers:
+            worker.join(5)
+        self.assertEqual(pictures.nearest(foil.COUNT // 2), foil.COUNT // 2)
+
     def test_bar_picture_gets_its_color_with_the_import(self):
         root = self.tk_root()
         with mock.patch.object(artwork.card_images, "FOLDER", self.folder):

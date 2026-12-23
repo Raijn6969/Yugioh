@@ -20,9 +20,10 @@ import motion
 from rounded_button import SUPERSAMPLE, shared_body
 from ui_parts import HOVER, IDLE, ScrollFrame, Segment, Toggle, clickable
 from window_style import (BG, HIGHLIGHT, MUTED, PANEL, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT,
-                          TRACK, font, icon_font)
+                          TRACK, font, icon_font, shared_font)
 
-ROW, ROW_HINT = 37, 46                          # Höhe einer Zeile ohne/mit Erklärung (1600x900: passt ohne Scrollen)
+ROW, ROW_HINT, HEAD_PAD = 37, 46, (8, 5)        # Zeile ohne/mit Erklärung, Luft um die Abschnitts-Überschrift
+TIGHT = 33, 42, (4, 3)                          # dasselbe, wenn es sonst nicht passt (Master Duel im Fenster 1600x900)
 TEXT_X, PAD = 48, 12                            # Text links, Rand rechts
 FILL = motion.mix(BG, PANEL, .75)               # Fläche eines Abschnitts
 BORDER = motion.mix(HIGHLIGHT, TRACK, .3)
@@ -218,19 +219,28 @@ class OptionsView:
             else:
                 sections[-1][1].extend((row, item[0], item[2], item[3] if len(item) > 3 else "")
                                        for item in row["items"])
+        sizes = self._sizes(sections)
         for section, entries in sections:
-            self._build_section(self.scroll.inner, section, entries)
+            self._build_section(self.scroll.inner, section, entries, sizes)
 
-    def _build_section(self, body: tk.Frame, section: dict, entries: List[tuple]) -> None:
-        s = self.s
+    def _sizes(self, sections: list) -> tuple:
+        """Heutige Maße, außer die Ansicht wäre damit höher als der Platz."""
+        s, room = self.s, self.win.master.winfo_height()
+        title = shared_font(self.win, font(SIZE_TITLE, s, bold=True)).linespace
+        need = sum(title + int(HEAD_PAD[0] * s) + int(HEAD_PAD[1] * s)
+                   + sum(int((ROW_HINT if hint else ROW) * s) for *_, hint in entries) for _, entries in sections)
+        return TIGHT if 1 < room < need else (ROW, ROW_HINT, HEAD_PAD)
+
+    def _build_section(self, body: tk.Frame, section: dict, entries: List[tuple], sizes: tuple) -> None:
+        s, (row_height, hint_height, head_pad) = self.s, sizes
         head = tk.Frame(body, bg=BG)
-        head.pack(fill=tk.X, pady=(int(8 * s), int(5 * s)))
+        head.pack(fill=tk.X, pady=(int(head_pad[0] * s), int(head_pad[1] * s)))
         tk.Label(head, text=section["title"], fg=TEXT, bg=BG, font=font(SIZE_TITLE, s, bold=True), padx=int(2 * s),
                  pady=0, bd=0).pack(side=tk.LEFT)
         if section["hint"]:
             tk.Label(head, text=section["hint"], fg=MUTED, bg=BG, font=font(SIZE_SMALL, s), pady=0, bd=0).pack(
                 side=tk.LEFT, padx=(int(7 * s), 0), pady=(int(2 * s), 0))
-        heights = [int((ROW_HINT if hint else ROW) * s) for *_, hint in entries]
+        heights = [int((hint_height if hint else row_height) * s) for *_, hint in entries]
         top = 0
         for (row, label, icon, hint), height in zip(entries, heights):
             kind = row["kind"]

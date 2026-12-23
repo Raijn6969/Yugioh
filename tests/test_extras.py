@@ -1,6 +1,7 @@
 """Extras-Menü: Ziehchancen, Starter-Einstufung, lokale Karten-Datenbank, Deck-Raster, Deck-Überwachung, UI."""
 
 import contextlib
+import gc
 import io
 import os
 import random
@@ -8,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+import weakref
 from unittest import mock
 
 from PIL import Image, ImageDraw
@@ -784,6 +786,51 @@ class ExtrasPanelTest(unittest.TestCase):
         while time.time() < end:
             self.root.update()
             time.sleep(0.01)
+
+    def test_closed_views_are_freed(self):
+        self.panel.set_scan(self.scan)
+        self.root.update()
+        for name, opener in (("history", self.panel.toggle_history), ("side", self.panel.toggle_side),
+                             ("options", self.panel.toggle_options)):
+            self.panel._go(name, opener)
+            self.pump(.1)
+            view = getattr(self.panel, name)
+            ref = weakref.ref(view.lines[0] if name == "options" else view)
+            view = None
+            self.panel._go("Deck", self.panel._close_side_panels)
+            self.pump(.3)
+            gc.collect()
+            self.assertIsNone(ref(), name)
+
+    def test_options_fit_into_a_small_game_window(self):
+        import extras_panel
+        self.panel.has_tray, self.panel.on_check_update = True, lambda: None
+
+        def open_options(height):
+            self.panel._close_options()
+            self.panel.win.geometry(f"550x{height}")
+            self.pump(.1)
+            self.panel.toggle_options()
+            self.pump(.4)
+            view = self.panel.options_view
+            return view.scroll.inner.winfo_reqheight(), view.scroll.canvas.winfo_height(), view.lines
+        with mock.patch.object(self.panel, "s", 1.0), mock.patch.object(self.panel.options_view, "s", 1.0):
+            needed, room, lines = open_options(682)          # Master Duel im Fenster 1600×900
+            self.assertLessEqual(needed, room)
+            self.assertGreaterEqual(min(line.h for line in lines), 26)
+            _, _, lines = open_options(818)                   # 1080p Vollbild: wie bisher
+            self.assertEqual(min(line.h for line in lines), extras_panel.OptionsView.__init__.__globals__["ROW"])
+
+    def test_wall_shows_names_until_the_pictures_are_there(self):
+        self.panel.set_scan(self.scan)
+        self.root.update()
+        wall = self.panel.wall
+        item = wall.item("1")
+        self.assertEqual(wall.canvas.itemcget(item.name_id, "text"), "Lukias")
+        name, size = item.name_id, wall.size
+        wall._pictures["1", size] = Image.new("RGB", size, "red")
+        wall._refresh(item)
+        self.assertEqual((item.name_id, wall.canvas.type(name)), (None, None))
 
     def test_small_game_window_keeps_min_width_inside_work_area(self):
         import extras_panel
