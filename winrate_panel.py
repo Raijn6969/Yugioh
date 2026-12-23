@@ -1,7 +1,7 @@
 """
 Winrate (Symbolleiste im Deck-Fenster): Siege und Niederlagen der eigenen Duelle in Master Duel.
 
-Oben die Winrate als große Zahl, die letzten Ergebnisse als S/N-Kästchen, vier Balken (als Erster/Zweiter, nach
+Oben die Winrate als große Zahl auf dem Deckbild, die letzten Ergebnisse als Bildstreifen, vier Balken (als Erster/Zweiter, nach
 gewonnenem/verlorenem Münzwurf) und der Verlauf. Darunter, umschaltbar: die Bilanz gegen die Gegner-Decks, die eigenen
 Decks (nach Archetypen benannt) und die Matches mit dem Deck des Gegners (sobald bekannt). Filter: Ranked/alle Modi und
 Zeitraum (heute, Woche, Monat, alle); ist er leer, steht dort der letzte Spieltag. Klick auf ein Deck: nur dieses Deck
@@ -12,7 +12,7 @@ Erfasst werden die Duelle von match_history im Speicher-Modus. Knopf „Rückbli
 import datetime
 import time
 import tkinter as tk
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import card_images
 from card_list import CardRow, ROW_CARD, Row
@@ -24,8 +24,8 @@ from season_review import DAY_START_HOUR  # "Heute" beginnt um 5 Uhr: Wer nach M
 from ui_parts import EDGE_PAD, ScrollFrame, Segment, add_tip
 from utils import parse_deck_code
 from window_style import BAD, BG, MUTED, SIZE_SMALL, SIZE_TEXT, TEXT, WARN, font
-from winrate_parts import (Hero, Line, RateBars, ResultRow, Table, TrendChart, few_text, matches_text, rate_text,
-                           result_mark)
+from winrate_parts import (Line, OpponentTable, RESULTS, RateBars, ResultStrip, TrendChart, WinHead, few_text, matches_text,
+                           rate_text, result_mark)
 
 MODE_KEY = "WINRATE_MODE"  # Einstellung: "ranked" oder "all"
 PERIOD_KEY = "WINRATE_PERIOD"  # Einstellung: Schlüssel aus PERIODS
@@ -34,7 +34,7 @@ PERIODS = (("today", "Heute"), ("week", "Woche"), ("season", "Monat"), ("all", "
 MATCH_LIMIT = 20   # Matches pro Schub in der Liste
 TREND_MIN = 3       # so viele Matches braucht der Verlauf mindestens
 UNKNOWN_DECK = "Unbekanntes Deck"
-OPPONENT_COLUMNS = ("Gesamt", "Bilanz", "Erster", "Zweiter")
+OPPONENT_COLUMNS = ("Bilanz", "Gesamt", "Erster", "Zweiter")
 
 
 def period_start(period: str, now: Optional[float] = None) -> Optional[float]:
@@ -127,6 +127,7 @@ class WinratePanel:
         self._replay_by_match: Dict[str, int] = {}
         self._pending: set = set()             # Duelle, deren Gegner-Deck noch fehlt
         self._covers: Dict[str, List[str]] = {}  # Deck-Code → Passcodes der gezeigten Karten
+        self.image_folder = image_folder
         self.match_limit = MATCH_LIMIT        # so viele Matches zeigt die Liste gerade
         self.selected: Optional[str] = None   # gewähltes Deck, None = alle
         self.s = s = max(1.0, master.winfo_screenheight() / 1080.0)
@@ -135,6 +136,7 @@ class WinratePanel:
         self.photos = card_images.PhotoCache(master, (int(ROW_CARD[0] * s), int(ROW_CARD[1] * s)), image_folder)
 
         self.win = tk.Frame(master, bg=BG)  # Ansicht im Deck-Fenster (extras_panel packt sie)
+        self.note = tk.StringVar(master=self.win)  # steht neben dem Titel
         self.loader = card_images.PictureLoader(self.win, [self.photos], self._pictures_ready)
         self._build()
         self.refresh()
@@ -162,36 +164,36 @@ class WinratePanel:
 
     def _build(self) -> None:
         s = self.s
-        edge = (0, int(EDGE_PAD * s))
-        filters = tk.Frame(self.win, bg=BG)
-        filters.pack(fill=tk.X, padx=edge)
-        self.mode_segment = Segment(filters, [("ranked", "Ranked"), ("all", "Alle Modi")],
+        edge = int(EDGE_PAD * s)
+        self.hero = self.banner = WinHead(self.win, s, self.master.winfo_width(), self.image_folder)
+        self.hero.pack(fill=tk.X)
+        self.mode_segment = Segment(self.hero, [("ranked", "Ranked"), ("all", "Alle Modi")],
                                     "all" if self.mode is None else "ranked", self._set_mode, s)
-        self.mode_segment.pack(side=tk.LEFT, padx=(0, int(10 * s)))
-        self.period_segment = Segment(filters, PERIODS, self.period, self._set_period, s)
-        self.period_segment.pack(side=tk.LEFT)
+        self.period_segment = Segment(self.hero, PERIODS, self.period, self._set_period, s)
+        self.hero.put(self.mode_segment, EDGE_PAD, 4)
+        self.hero.put(self.period_segment, EDGE_PAD + 8 + self.mode_segment.total / s, 4)
         self.info_label = tk.Label(self.win, text="", fg=MUTED, bg=BG, font=self.font_small, anchor="w",
                                    justify=tk.LEFT, wraplength=int(450 * s), padx=0, bd=0)
         self.filter_btn = RoundedButton(self.win, text="", command=lambda: self.select(None), role="active",
                                         font=self.font_bold, padx=int(12 * s), pady=int(4 * s))
         add_tip(self.filter_btn, "Wieder alle Decks zeigen", s)
-        self.hero = Hero(self.win, s)
-        self.hero.pack(fill=tk.X, padx=edge, pady=(int(4 * s), int(4 * s)))
-        self.results = ResultRow(self.win, s, self._view_match)
-        self.results.pack(fill=tk.X, padx=edge)
+        self.results = ResultStrip(self.win, s, self._view_match, lambda m: self._covers.get(m.deck_code, ()),
+                                   self.image_folder)
+        self.results.pack(fill=tk.X, padx=edge, pady=(int(3 * s), 0))
         self.all_btn = RoundedButton(self.win, text="Alle Matches zeigen", command=self._show_all, role="primary",
                                      font=self.font_bold, padx=int(14 * s), pady=int(6 * s))
 
         self.details = tk.Frame(self.win, bg=BG)  # alles, was nur mit Matches im Zeitraum Sinn hat
         self.bars = RateBars(self.details, s)
-        self.bars.pack(fill=tk.X, padx=edge, pady=(int(10 * s), 0))
+        self.bars.pack(fill=tk.X, padx=edge, pady=(int(6 * s), 0))
         self.coin_label = tk.Label(self.details, text="", fg=MUTED, bg=BG, font=self.font_small, anchor="w",
                                    justify=tk.LEFT, wraplength=int(450 * s), padx=0, bd=0)
         self.chart = TrendChart(self.details, s)
+        self.hero.on_colors = lambda colors: self.chart.set_color(colors[0])
         self.list_segment = Segment(self.details, self._list_names(), self.list_name, self._set_list, s)
-        self.list_segment.pack(anchor="w", pady=(int(6 * s), int(4 * s)))
+        self.list_segment.pack(anchor="w", padx=edge, pady=(int(6 * s), int(2 * s)))
         self.area = ScrollFrame(self.details, s)
-        self.area.pack(fill=tk.BOTH, expand=True)
+        self.area.pack(fill=tk.BOTH, expand=True, padx=(edge, 0))
         self.canvas, self.inner = self.area.canvas, self.area.inner
 
     def _list_names(self) -> list:
@@ -260,7 +262,7 @@ class WinratePanel:
         self._shown_matches = self._matches
         if self.selected:
             self.filter_btn.config(text=f"Nur {self.selected}  ✕")
-            self.filter_btn.pack(anchor="w", pady=(int(8 * self.s), 0), before=self.hero)
+            self.filter_btn.pack(anchor="w", padx=int(EDGE_PAD * self.s), pady=(0, int(6 * self.s)), before=self.results)
         else:
             self.filter_btn.pack_forget()
         if not stats.matches:
@@ -268,13 +270,15 @@ class WinratePanel:
             return
         self.all_btn.pack_forget()
         self.details.pack(fill=tk.BOTH, expand=True)
-        self.hero.show(stats.wins, stats.matches, self._sum_text(stats),
-                       f"{matches_text(stats.matches)}, zuletzt {when(stats.last_played)}")
+        self.note.set(f"{matches_text(stats.matches)}, zuletzt {when(stats.last_played, short=True)}")
+        self._load_covers((m.deck_code, m.deck_name) for m in self._matches[:RESULTS])
+        self.hero.picture_look(self._covers.get(self._matches[0].deck_code, ()))
+        self.hero.set(stats, self._sum_text(stats))
         self.results.show(self._matches)
         self.bars.show(stats)
         self._show_coin(stats)
         if len(self._matches) >= TREND_MIN:
-            self.chart.pack(fill=tk.X, before=self.list_segment, pady=(int(4 * self.s), 0))
+            self.chart.pack(fill=tk.X, padx=int(EDGE_PAD * self.s), before=self.list_segment)
             self.chart.show(trend(self._matches))
         else:
             self.chart.pack_forget()
@@ -292,10 +296,11 @@ class WinratePanel:
     def _show_empty(self) -> None:
         """Kein Match im Zeitraum: der letzte Spieltag und ein Weg zu allen Matches."""
         self.details.pack_forget()
+        self.note.set("")
         last = self.db.matches(self.selected, self.mode, 1)
         if not last:
-            self.hero.show(0, 0, "Noch keine Matches",
-                           "Jedes Duell wird am Ergebnis-Bildschirm erfasst.")
+            self.hero.picture_look(())
+            self.hero.set(WinStats(), "", "Noch keine Matches", "Jedes Duell wird am Ergebnis-Bildschirm erfasst.")
             self.results.show([])
             self.all_btn.pack_forget()
             return
@@ -304,16 +309,17 @@ class WinratePanel:
         self._shown_matches = self.db.matches(self.selected, self.mode, 1_000_000, start)
         title = {"today": "Heute noch kein Match", "week": "Diese Woche noch kein Match",
                  "season": "Diesen Monat noch kein Match"}.get(self.period, "Kein Match")
-        self.hero.show(stats.wins, stats.matches, title, f"Zuletzt gespielt am "
-                       f"{time.strftime('%d.%m.%Y', time.localtime(start))}: {self._sum_text(stats)}")
+        self._load_covers((m.deck_code, m.deck_name) for m in self._shown_matches[:RESULTS])
+        self.hero.picture_look(self._covers.get(last[0].deck_code, ()))
+        self.hero.set(stats, self._sum_text(stats), title, f"Zuletzt gespielt am "
+                      f"{time.strftime('%d.%m.%Y', time.localtime(start))}: {self._sum_text(stats)}")
         self.results.show(self._shown_matches)
-        self.all_btn.pack(anchor="w", pady=(int(16 * self.s), 0))
+        self.all_btn.pack(anchor="w", padx=int(EDGE_PAD * self.s), pady=(int(16 * self.s), 0))
 
     def _info(self, text: str, color: str = MUTED) -> None:
         self.info_label.config(text=text, fg=color)
         if text:
-            self.info_label.pack(fill=tk.X, pady=(int(8 * self.s), 0), padx=(0, int(EDGE_PAD * self.s)),
-                                 before=self.hero)
+            self.info_label.pack(fill=tk.X, pady=(0, int(6 * self.s)), padx=int(EDGE_PAD * self.s), after=self.hero)
         else:
             self.info_label.pack_forget()
 
@@ -338,7 +344,7 @@ class WinratePanel:
                         ". " + note.replace("Münzwurf zuletzt", "Zuletzt") if note else ""))
         self.coin_label.config(text=note)
         if note:
-            self.coin_label.pack(fill=tk.X, padx=(0, int(EDGE_PAD * self.s)), after=self.bars)
+            self.coin_label.pack(fill=tk.X, padx=int(EDGE_PAD * self.s), after=self.bars)
         else:
             self.coin_label.pack_forget()
 
@@ -354,26 +360,42 @@ class WinratePanel:
         tk.Label(self.inner, text=text, fg=MUTED, bg=BG, font=self.font_small, wraplength=int(400 * self.s)).pack(
             fill=tk.X, pady=int(20 * self.s))
 
+    def _load_covers(self, decks: Iterable[Tuple[str, str]]) -> None:
+        """Titelkarten zu [(Deck-Code, Deckname)] merken, alle neuen mit einer Abfrage."""
+        new = {code: name for code, name in decks if code and code not in self._covers}
+        cards = {code: parse_deck_code(code) or [] for code in new}
+        try:
+            infos = self.db.infos({cid for ids in cards.values() for cid in ids}) if new else {}
+        except Exception:  # Datenbank gerade gesperrt: ohne Bilder
+            infos = {}
+        for code, name in new.items():
+            self._covers[code] = cover_cards(code, name.replace(" / ", ","), infos)
+
     def _list_opponents(self) -> None:
         if not self._opponents:
             self._empty_list("Noch keine Gegner-Decks bekannt.\nÖffne in Master Duel die Match History, dann kommen "
                              "sie dazu.")
             return
-        self.table = Table(self.inner, OPPONENT_COLUMNS, self.s)
+        last: Dict[str, str] = {}  # Gegner-Deck → Code aus dem letzten Match dagegen
+        for match in self._matches:
+            if match.opp_name and match.opp_code:
+                last.setdefault(match.opp_name, match.opp_code)
+        self._load_covers((code, name) for name, code in last.items())
+        self.table = OpponentTable(self.inner, OPPONENT_COLUMNS, self.s, self.image_folder)
         self.table.pack(fill=tk.X)
-        self.table.show([Line(o.opp_name, (rate_text(o.stats.wins, o.stats.matches), record_text(o.stats),
-                                           rate_text(o.stats.first_wins, o.stats.first),
-                                           rate_text(o.stats.second_wins, o.stats.second)),
-                              few_text(o.stats.matches)) for o in self._opponents])
+        lines, rates = [], []
+        for o in self._opponents:
+            pairs = ((o.stats.wins, o.stats.matches), (o.stats.first_wins, o.stats.first),
+                     (o.stats.second_wins, o.stats.second))
+            lines.append(Line(o.opp_name, (record_text(o.stats), *(rate_text(*p) for p in pairs)),
+                              few_text(o.stats.matches)))
+            rates.append(tuple(wins / matches if matches else None for wins, matches in pairs))
+        self.table.show_rates(lines, rates, [next(iter(self._covers.get(last.get(o.opp_name, ""), ())), "")
+                                             for o in self._opponents])
 
     def _list_decks(self) -> None:
+        self._load_covers((d.deck_code, d.deck_name) for d in self._decks)
         for deck in self._decks:
-            if deck.deck_code and deck.deck_code not in self._covers:
-                try:
-                    infos = self.db.infos(parse_deck_code(deck.deck_code) or [])
-                except Exception:  # Datenbank gerade gesperrt: ohne Bilder
-                    infos = {}
-                self._covers[deck.deck_code] = cover_cards(deck.deck_code, deck.deck_name.replace(" / ", ","), infos)
             stats, few = deck.stats, few_text(deck.stats.matches)
             row = CardRow(self.inner, Row(
                 deck.deck_name or UNKNOWN_DECK,
@@ -389,7 +411,7 @@ class WinratePanel:
             if deck.deck_name == self.selected:
                 row.select(True)
             self.rows.append(row)
-        self.loader.want(cid for cards in self._covers.values() for cid in cards)
+        self.loader.want(cid for deck in self._decks for cid in self._covers.get(deck.deck_code, ()))
 
     def _pictures_ready(self) -> None:
         if self.list_name == "decks":
@@ -455,11 +477,18 @@ class WinratePanel:
             self.review.close()  # ruft _on_review_closed
             return
         from review_panel import ReviewPanel
-        self.review = ReviewPanel(self.win, self.db, self.settings, on_close=self._on_review_closed)
-        self.review.win.place(x=0, y=0, relwidth=1, relheight=1)  # deckt die Winrate-Ansicht
+        self._cover = tk.Frame(self.win, bg=BG)  # deckt die Winrate-Ansicht ganz ab
+        self._cover.place(x=0, y=0, relwidth=1, relheight=1)
+        self.review = ReviewPanel(self._cover, self.db, self.settings, on_close=self._on_review_closed)
+        pad = int(EDGE_PAD * self.s)
+        self.review.win.place(x=pad, y=pad // 2, relwidth=1, width=-pad, relheight=1, height=-pad - pad // 2)
+        self._note = self.note.get()
+        self.note.set("")  # die Matches im Titel gehören zur Winrate-Ansicht
 
     def _on_review_closed(self) -> None:
         self.review = None
+        self._cover.destroy()
+        self.note.set(self._note)
 
     def _open(self, deck: DeckWinStats) -> None:
         self.on_open(deck.deck_name, deck.deck_code)

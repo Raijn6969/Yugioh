@@ -799,9 +799,9 @@ class WinratePanelTest(unittest.TestCase):
 
     def test_ranked_rates_decks_and_matches(self):
         self.pump(0.6)  # die Zahl zählt hoch
-        self.assertEqual((self.panel.hero.value.cget("text"), self.panel.hero.line.cget("text")),
+        self.assertEqual((self.panel.hero.value.cget("text"), self.panel.hero.summary),
                          ("50 %", "1 Sieg, 1 Niederlage"))
-        self.assertRegex(self.panel.hero.note.cget("text"), r"^2 Matches, zuletzt .+$")
+        self.assertRegex(self.panel.note.get(), r"^2 Matches, zuletzt .+$")
         self.assertEqual((self.bar("first"), self.bar("second")), (("100 %", "1–0"), ("0 %", "0–1")))
         self.assertEqual(self.panel.info_label.winfo_manager(), "")  # nichts zu melden
         self.panel._set_list("decks")
@@ -813,7 +813,7 @@ class WinratePanelTest(unittest.TestCase):
         # Alle Modi
         self.panel.mode_segment.invoke("all")
         self.assertEqual(self.settings["WINRATE_MODE"], "all")
-        self.assertEqual(self.panel.hero.line.cget("text"), "2 Siege, 1 Niederlage")
+        self.assertEqual(self.panel.hero.summary, "2 Siege, 1 Niederlage")
 
     def test_deck_row_filters_and_button_clears_it(self):
         self.panel._set_list("decks")
@@ -826,7 +826,7 @@ class WinratePanelTest(unittest.TestCase):
 
     def test_opponent_table_fades_few_matches(self):
         texts = self.panel.table.texts()
-        self.assertEqual(texts[:4], ["Gesamt", "Bilanz", "Erster", "Zweiter"])
+        self.assertEqual(texts[:4], ["Bilanz", "Gesamt", "Erster", "Zweiter"])
         self.assertIn("Snake-Eye", texts)
         self.assertIn("Erst 2 von 5 Matches", self.panel.table.lines[0].faded)
 
@@ -844,9 +844,9 @@ class WinratePanelTest(unittest.TestCase):
         self.assertEqual(self.settings["WINRATE_PERIOD"], "week")
         mh.store_matches(self.db, mh.parse_history({"58": {"9": entry(9, time.time() - 30 * 86400, mh.WIN)}}))
         self.panel.refresh()
-        self.assertEqual(self.panel.hero.line.cget("text"), "2 Siege, 1 Niederlage")  # ohne das alte Match
+        self.assertEqual(self.panel.hero.summary, "2 Siege, 1 Niederlage")  # ohne das alte Match
         self.panel.period_segment.invoke("all")
-        self.assertEqual(self.panel.hero.line.cget("text"), "3 Siege, 1 Niederlage")
+        self.assertEqual(self.panel.hero.summary, "3 Siege, 1 Niederlage")
 
     def test_empty_period_shows_last_day_and_the_way_to_all_matches(self):
         db = make_db()
@@ -861,7 +861,7 @@ class WinratePanelTest(unittest.TestCase):
         self.assertEqual(self.panel.details.winfo_manager(), "")
         self.panel.all_btn.invoke()
         self.assertEqual((self.panel.period, self.panel.all_btn.winfo_manager()), ("all", ""))
-        self.assertEqual(self.panel.hero.line.cget("text"), "2 Siege, 1 Niederlage")
+        self.assertEqual(self.panel.hero.summary, "2 Siege, 1 Niederlage")
         self.panel.db = make_db()  # noch gar nichts erfasst
         self.panel.refresh()
         self.assertEqual((self.panel.hero.line.cget("text"), self.panel.all_btn.winfo_manager()),

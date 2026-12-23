@@ -282,6 +282,12 @@ class BannerText:
 
     configure = config
 
+    def __getattr__(self, name: str):
+        """Alles, was nur ein Fenster kann (motion fragt danach), beantwortet die Zeichenfläche."""
+        if name == "banner":
+            raise AttributeError(name)
+        return getattr(self.banner, name)
+
     def cget(self, name: str):
         return self._variable.get() if name == "text" and self._variable is not None else self._values[name]
 
