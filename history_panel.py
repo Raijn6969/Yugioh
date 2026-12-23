@@ -27,7 +27,7 @@ from dark_dialog import ask_choice
 from deck_export import DeckScan, ExportedCard
 from rounded_button import RoundedButton, icon_button, shared_body
 from starter_rules import EXTRA_FRAMES
-from ui_parts import EDGE_PAD, IDLE, PRESSED, Field, ScrollFrame, add_tip, clickable
+from ui_parts import EDGE_PAD, IDLE, PRESSED, Field, ScrollFrame, add_tip, clickable, watch
 from utils import parse_deck_code
 from window_style import (BG, MUTED, RADIUS, RAIL, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, WARN, font,
                           shared_font)
@@ -372,7 +372,7 @@ class HistoryPanel:
         self.field = Field(self.banner, self.query, HINT, s, SEARCH)
         self.field.place(x=pad, y=int(3 * s), relwidth=1, width=-2 * pad)
         self.search = self.field.entry
-        self.query.trace_add("write", lambda *_: self._on_query_changed())
+        watch(self.win, self.query, self._on_query_changed)
         self.action_buttons: Dict[str, tk.Widget] = {}  # Knöpfe der gewählten Zeile
         self.area = ScrollFrame(self.win, s)
         self.area.pack(fill=tk.BOTH, expand=True)

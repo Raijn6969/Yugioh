@@ -17,7 +17,7 @@ from dark_dialog import ask_choice
 from debug_log import dlog_changed
 from rounded_button import RoundedButton, icon_button, shared_body
 from starter_rules import EXTRA_FRAMES
-from ui_parts import EDGE_PAD, Field, ScrollFrame, Strip, add_tip, divider
+from ui_parts import EDGE_PAD, Field, ScrollFrame, Strip, add_tip, divider, watch
 from window_style import (BAD, BG, GOOD, INK, MUTED, RADIUS, RAIL, SIZE_SMALL, SIZE_TEXT, TEXT, WARN,
                           font)
 
@@ -109,7 +109,7 @@ class SidePanel:
                  bg=BG, font=self.font_small).pack(side=tk.LEFT, padx=(int(5 * s), 0))
         self.search_var = tk.StringVar(master=self.win)
         Field(body, self.search_var, "Kartenname", s, SEARCH).pack(fill=tk.X, pady=(0, int(6 * s)))
-        self.search_var.trace_add("write", lambda *a: self._show_results())
+        watch(self.win, self.search_var, self._show_results)
         self.in_grid = CardGrid(body, self.photos, s, COLUMNS, scrollable=False)
 
     def _pictures_ready(self) -> None:

@@ -22,6 +22,13 @@ IDLE, HOVER, PRESSED = range(3)  # Zustände einer anklickbaren Zeile
 EDGE_PAD = 15  # Rand der Ansichten rechts (links gibt ihn das Deck-Fenster vor)
 
 
+# ── Variablen beobachten ──
+def watch(widget: tk.Misc, variable: tk.Variable, command: Callable[[], None]) -> None:
+    """command() bei jeder Änderung, solange es das Fenster gibt. Ohne Lösen hielte Tcl es samt Ansicht für immer."""
+    name = variable.trace_add("write", lambda *_: command())
+    widget.bind("<Destroy>", lambda e: e.widget is widget and variable.trace_remove("write", name), add="+")
+
+
 # ── Tooltip ──
 def add_tip(widget: tk.Misc, text, scale: float = 1.0) -> None:
     """Tooltip nach kurzem Verweilen; text ist ein Text oder eine Funktion (leer = keiner)."""
@@ -600,7 +607,7 @@ class Field(tk.Frame):
         allow_typing(self.entry)
         self.entry.bind("<FocusIn>", lambda e: self.config(highlightbackground=TEXT), add="+")
         self.entry.bind("<FocusOut>", lambda e: self.config(highlightbackground=EDGE), add="+")
-        variable.trace_add("write", lambda *_: self._show_hint())
+        watch(self, variable, self._show_hint)
         self._show_hint()
 
     def _show_hint(self) -> None:

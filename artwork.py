@@ -310,11 +310,11 @@ class BannerText:
         self._values = {"text": "", "fg": fg, "font": text_font, "wraplength": 0}
         self._variable = self._trace = self._photo = self._tip = self._tip_job = None
         banner.texts.append(self)
+        banner.bind("<Destroy>", lambda e: self._unwatch(), add="+")  # sonst hielte Tcl Banner und Ansicht fest
 
     def config(self, **values) -> None:
         if "textvariable" in values:
-            if self._variable is not None:
-                self._variable.trace_remove("write", self._trace)
+            self._unwatch()
             self._variable = values.pop("textvariable") or None
             if self._variable is not None:
                 self._trace = self._variable.trace_add("write", lambda *_: self._refresh())
@@ -322,6 +322,11 @@ class BannerText:
         self._refresh()
 
     configure = config
+
+    def _unwatch(self) -> None:
+        if self._variable is not None:
+            self._variable.trace_remove("write", self._trace)
+            self._variable = None
 
     def __getattr__(self, name: str):
         """Alles, was nur ein Fenster kann (motion fragt danach), beantwortet die Zeichenfläche."""
