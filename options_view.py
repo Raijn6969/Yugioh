@@ -3,17 +3,20 @@ Ansicht "Optionen" im Deck-Fenster, nach Themen in Abschnitte gegliedert:
   - Auswahl (add_choice): eine von mehreren Möglichkeiten als Umschalter
   - Schalter (add_toggles): je Zeile einer, Klick auf die ganze Zeile, darunter optional ein erklärender Satz
   - Aktionen (add_buttons): je Zeile eine, mit Pfeil rechts
-Jeder Abschnitt ist eine gemeinsame Fläche, jede Zeile hat links ein Symbol auf einer Kachel in der Farbe des Abschnitts.
+Jeder Abschnitt ist eine gemeinsame Fläche, jede Zeile hat links ihr Symbol auf einer kleinen Karte in der Farbe einer Kartenart.
 Die Zeilen werden einmal beschrieben, open() baut daraus die Ansicht. invoke(Beschriftung) wirkt wie ein Klick.
 visible=Funktion: Zeile nur anzeigen, wenn sie True liefert (z.B. Tempo nur bei Texterkennung); rebuild()
 baut eine offene Ansicht danach neu auf.
 """
 
 import tkinter as tk
+from functools import lru_cache
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from PIL import Image, ImageDraw, ImageTk
+
 import motion
-from rounded_button import shared_body
+from rounded_button import SUPERSAMPLE, shared_body
 from ui_parts import HOVER, IDLE, ScrollFrame, Segment, Toggle, clickable
 from window_style import (BG, HIGHLIGHT, MUTED, PANEL, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT,
                           TRACK, font, icon_font)
@@ -23,6 +26,26 @@ TEXT_X, PAD = 48, 12                            # Text links, Rand rechts
 FILL = motion.mix(BG, PANEL, .75)               # Fläche eines Abschnitts
 BORDER = motion.mix(HIGHLIGHT, TRACK, .3)
 ARROW = "\uE76C"
+CARD, PICTURE_Y = (21, 29), 10.5                # kleine Karte links: Größe, Mitte ihres Bildfelds
+CARD_X = 13
+
+
+@lru_cache(maxsize=32)
+def _render_card(scale: float, color: str, strong: bool) -> Image.Image:
+    """Kleine Karte in der Farbe ihrer Kartenart: Rahmen, dunkles Bildfeld (dort steht das Symbol), Textkasten."""
+    k = scale * SUPERSAMPLE
+    size = tuple(int(v * scale) for v in CARD)
+    w, h = (v * SUPERSAMPLE for v in size)
+    frame = motion.mix(BG, color, .95 if strong else .78)
+    image = Image.new("RGBA", (w, h))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle([0, 0, w - 1, h - 1], 2.2 * k, fill=motion.mix(frame, "#ffffff", .28))
+    draw.rounded_rectangle([.9 * k, .9 * k, w - 1 - .9 * k, h - 1 - .9 * k], 1.5 * k, fill=frame)
+    draw.rectangle([2.5 * k, 2.5 * k, w - 1 - 2.5 * k, 18.5 * k], fill=motion.mix(BG, color, .28))
+    draw.rectangle([2.5 * k, 20.5 * k, w - 1 - 2.5 * k, h - 1 - 2.5 * k], fill=motion.mix(frame, "#ffffff", .55))
+    for y, end in ((22, 4), (24, 9)):  # Zeilen im Textkasten
+        draw.rectangle([4 * k, y * k, w - 1 - end * k, (y + .8) * k], fill=motion.mix(frame, BG, .35))
+    return image.resize(size, Image.LANCZOS)
 
 
 class Line(tk.Canvas):
@@ -33,14 +56,17 @@ class Line(tk.Canvas):
     def __init__(self, master: tk.Misc, scale: float, height: int, top: int, total: int, tint: str, icon: str,
                  label: str, hint: str = "", command: Optional[Callable] = None):
         super().__init__(master, height=height, bg=BG, highlightthickness=0, bd=0, cursor="hand2" if command else "")
-        self.s, self.h, self.top, self.total, self.tint, self.invoke = scale, height, top, total, tint, command
+        self.s, self.h, self.top, self.total, self.invoke = scale, height, top, total, command
         self.state, self.toggle = IDLE, None
         s, mid, text_x = scale, height // 2, int(TEXT_X * scale)
         self.ground = self.create_image(0, -top, anchor="nw")
         self.mark = self.create_image(int(3 * s), int(3 * s), anchor="nw")
         self.rule = self.create_line(0, 0, 0, 0, fill=TRACK) if top else None
-        self.tile = self.create_image(int(11 * s), mid - int(26 * s) // 2, anchor="nw")
-        self.create_text(int(11 * s) + int(26 * s) // 2, mid, text=icon, fill="#ffffff", font=icon_font(SIZE_TEXT, s))
+        card_y = mid - int(CARD[1] * s) // 2
+        self._cards = [ImageTk.PhotoImage(_render_card(s, tint, strong), master=self) for strong in (False, True)]
+        self.card = self.create_image(int(CARD_X * s), card_y, anchor="nw")
+        self.create_text(int(CARD_X * s) + int(CARD[0] * s) // 2, card_y + int(PICTURE_Y * s), text=icon,
+                         fill="#ffffff", font=icon_font(SIZE_SMALL - 1, s))
         self.create_text(text_x, mid - int(8 * s) if hint else mid, text=label, anchor="w", fill=TEXT,
                          font=font(SIZE_TEXT, s, bold=True))
         if hint:
@@ -63,20 +89,18 @@ class Line(tk.Canvas):
         self.control = self.create_window(0, 0, window=segment, anchor="e")
 
     def show(self, state: int) -> None:
-        """Fläche, Kachel und Pfeil für IDLE, HOVER oder PRESSED."""
+        """Fläche, Karte und Pfeil für IDLE, HOVER oder PRESSED."""
         self.state = state
         s, width = self.s, self.winfo_width()
         if width <= 1:  # noch nicht platziert, <Configure> folgt
             return
         fill = FILL if state == IDLE else HIGHLIGHT if state == HOVER else TRACK
-        size, inset, radius = int(26 * s), int(3 * s), int(6 * s)
+        inset, radius = int(3 * s), int(6 * s)
         body = shared_body(self, width, self.total, int(8 * s), FILL, BORDER, BG)
-        tile = shared_body(self, size, size, radius, *[motion.mix(BG, self.tint, .55 if state == IDLE else .7)] * 2,
-                           fill)
         mark = "" if state == IDLE else shared_body(self, width - 2 * inset, self.h - 2 * inset, radius, fill, fill,
                                                     FILL)
-        self._images = body, tile, mark
-        for item, image in ((self.ground, body), (self.tile, tile), (self.mark, mark)):
+        self._images = body, mark
+        for item, image in ((self.ground, body), (self.card, self._cards[state != IDLE]), (self.mark, mark)):
             self.itemconfigure(item, image=image)
         if self.rule is not None:
             self.coords(self.rule, int(TEXT_X * s), 0, width - 1, 0)
@@ -99,7 +123,7 @@ class OptionsView:
 
     # ── Inhalt ──
     def add_section(self, title: str, hint: str = "", tint: str = TRACK) -> None:
-        """Alle folgenden Zeilen gehören zu diesem Abschnitt. tint: Farbe der Kacheln."""
+        """Alle folgenden Zeilen gehören zu diesem Abschnitt. tint: Farbe der kleinen Karten."""
         self.rows.append({"kind": "section", "title": title, "hint": hint, "tint": tint})
 
     def add_choice(self, options: Sequence[Tuple[str, object]], variable: tk.Variable,

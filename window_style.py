@@ -31,7 +31,7 @@ BAD = "#ff8d80"         # Niederlage, schlecht, Gegner
 WARN = "#e9bd62"        # Hinweis, Favorit
 INFO = TEXT             # laufender Vorgang
 DANGER = "#c93a35"      # Schließen/Löschen unter der Maus (weiß darauf ≥ 4,5:1)
-# Symbolfelder in Tray-Menü und Optionen: nur zum Unterscheiden, ohne Bedeutung, immer mit BG gedämpft
+# Symbolfelder im Tray-Menü: nur zum Unterscheiden, ohne Bedeutung, immer mit BG gedämpft
 PINK, BLUE, TEAL, ORANGE = "#c2608f", "#6f9bd8", "#35a58a", "#d98a4e"
 # Rahmenfarben der Karten (Bildrand): Schlüssel = CardInfo.frame klein, Präfix genügt; sonst Monster
 FRAME_COLORS = {"monster": "#c4733a", "spell": "#18897b", "trap": "#9c3f78", "fusion": "#8a63c9",
