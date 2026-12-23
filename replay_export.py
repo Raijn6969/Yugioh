@@ -53,6 +53,34 @@ def _passcodes(replay: Replay, kid_to_passcode: Dict[int, str], match: Optional[
 _card_back_cache: Dict[str, str] = {}
 
 
+def _board_frames(replay: Replay, db, kid_to_passcode: Dict[int, str]) -> List[list]:
+    """Karten je Schritt wie in der Ansicht: Friedhof/Verbannt kumulativ aus dem Tracker (oberste zuletzt), Karten
+    "unterwegs" schon dort, wo sie ankommen."""
+    from duel_view import ReplayStateTracker
+    import replay_recorder as rr
+    tracker = ReplayStateTracker(replay.frames, db=db, passcode_func=kid_to_passcode.get, my_id=replay.my_id)
+    landing: Dict[int, list] = {}   # uid → Zeile im nächsten Schritt, in dem die Karte nicht unterwegs ist
+    result = []
+    for n in range(len(replay.frames) - 1, -1, -1):
+        rows, state, seen = [], tracker.get(n), set()
+        piles = []
+        for zone, key in ((rr.GRAVE, "gy"), (rr.BANISHED, "banished")):
+            for team in (0, 1):
+                for pos, c in enumerate(state[key][team]):
+                    seen.add(c["uid"])
+                    piles.append([c["uid"], team, zone, pos, c["card"], 1, c["attack"], c["atk"], c["def"]])
+        for row in replay.frames[n]["cards"]:
+            if row[2] != rr.MOVING:
+                landing[row[0]] = row
+            else:
+                row = landing.get(row[0])
+            if row is not None and row[2] not in (rr.GRAVE, rr.BANISHED) and row[0] not in seen:
+                seen.add(row[0])
+                rows.append(row)
+        result.append(rows + piles)
+    return result[::-1]
+
+
 def build_data(replay: Replay, match: Optional[MatchEntry], db, hide_opponent: bool = True,
                folder: str = card_images.FOLDER, download: bool = True) -> dict:
     """Alles, was die HTML-Seite braucht (Karten mit Namen und eingebettetem Bild)."""
@@ -139,8 +167,8 @@ def build_data(replay: Replay, match: Optional[MatchEntry], db, hide_opponent: b
     return {"title": title, "result": result, "names": names, "my": replay.my_id,
             "start": time.strftime("%d.%m.%Y %H:%M", time.localtime(replay.start)),
             "kid": {str(k): kid_to_passcode[k] for k in used_kids if k in kid_to_passcode},
-            "frames": [{"c": f["cards"], "lp": f.get("lp", {}), "turn": f.get("turn", ""),
-                        "phase": f.get("phase", "")} for f in replay.frames],
+            "frames": [{"c": cards_now, "lp": f.get("lp", {}), "turn": f.get("turn", ""), "phase": f.get("phase", "")}
+                       for f, cards_now in zip(replay.frames, _board_frames(replay, db, kid_to_passcode))],
             "decks": decks, "cards": cards}
 
 

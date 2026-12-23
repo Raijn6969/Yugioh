@@ -403,6 +403,22 @@ class ExportTest(unittest.TestCase):
                                     image_folder=self.images)
         self.assertNotEqual(path, second)
 
+    def test_export_keeps_graveyard_and_places_moving_cards(self):
+        def row(uid, zone, index=0):
+            return [uid, 0, zone, index, 22116, 1, 1, 0, 0]
+
+        frames = [{"cards": [row(1, rr.HAND), row(2, rr.HAND, 1)]},
+                  {"cards": [row(1, rr.GRAVE), row(2, rr.MOVING)]},
+                  {"cards": [row(2, rr.GRAVE, 1), row(3, rr.MOVING)]},
+                  {"cards": []}]                                  # Master Duel führt den Friedhof nicht weiter
+        replay = self.replay._replace(frames=frames)
+        data = self.re.build_data(replay, None, self.db, folder=self.images, download=False)
+        piles = [[(c[0], c[2], c[3]) for c in f["c"]] for f in data["frames"]]
+        for frame in piles:
+            self.assertEqual(len({uid for uid, _, _ in frame}), len(frame))   # keine Karte doppelt
+            self.assertNotIn(rr.MOVING, [zone for _, zone, _ in frame])
+        self.assertEqual(piles[3][:2], [(1, rr.GRAVE, 0), (2, rr.GRAVE, 1)])   # oberste zuletzt
+
     def test_export_leaves_no_half_file_and_handles_umlauts(self):
         match = MatchEntry("8385", 1791623727, 3, 1, True, 3, 1, "Zwölfnote", "", "Größe", "", "Zwölfnote", True)
         folder = os.path.join(tempfile.mkdtemp(), "Müller Ünter")      # Pfad mit Umlaut und Leerzeichen
