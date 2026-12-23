@@ -7,6 +7,7 @@ Abschluss-Buchführung. Mixin für DeckImporterCore (siehe import_engine.py).
 import time
 from collections import Counter
 from typing import Optional, Tuple, List, Dict
+from PIL import Image
 from utils import clean_text, sanitize_name, is_extra_deck_type
 from deck_counter import DeckCounter
 import md_layout
@@ -49,7 +50,8 @@ class CheckMixin:
         Returns: True, wenn die Karte trotzdem unsicher ist (→ im Report markieren).
         """
         self._insert_confirmed = False
-        card_type = self.card_types.get(cid) if cid else None
+        # Solange der Speicher-Modus läuft, wird nicht per Kartenzahl geprüft (nach einem Ausfall wieder)
+        card_type = self.card_types.get(cid) if cid and self.memory is None else None
         if card_type is None:
             return stalled
         extra = is_extra_deck_type(card_type)
@@ -105,6 +107,9 @@ class CheckMixin:
                  main_y + (ref_extra[1] - ref_main[1]) * automator.scale_y)
         counter = DeckCounter(sct, self.config, self.tesseract_cmd, automator.scale_x, automator.scale_y, point=point)
         value = counter.read()
+        if expect_empty and value != 0 and self._extra_deck_empty(sct):
+            dlog(f"[PRÜFUNG] Extra-Deck-Zahl gelesen als {value}, das Extra Deck ist aber leer → 0.")
+            value = 0
         if value is None or (expect_empty and value != 0):
             dlog(f"[PRÜFUNG] Extra-Deck-Zahl {'nicht lesbar' if value is None else f'zeigt {value} statt 0'} "
                  f"→ Extra-Deck-Karten werden nicht nachgeprüft.")
@@ -112,6 +117,19 @@ class CheckMixin:
         counter.value = value
         dlog(f"[PRÜFUNG] Extra-Deck-Zählung aktiv, Startwert: {value}.")
         return counter
+
+    def _extra_deck_empty(self, sct) -> bool:
+        """Liegt im Extra Deck wirklich keine Karte? Speicher, sonst Abdeckung des ersten Platzes (wie im Export)."""
+        deck = self._memory_deck()
+        if deck is not None:
+            return not deck[1]
+        from deck_export import background_mask, card_coverage  # hier: deck_export importiert dieses Modul
+        frame = md_layout.md_frame()
+        if frame is None or not frame.is_16_9:
+            return False
+        shot = sct.grab(frame.region(*md_layout.DECK_PANEL))
+        mask = background_mask(Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX"))
+        return card_coverage(mask, frame, md_layout.MAIN_FIRST_CARD[0], md_layout.EXTRA_FIRST_Y) < 0.25
 
     def _final_deck_check(self, sct, automator, cards_ready: List[DeckCard], last_seen_slot_00: str,
                           last_added: str) -> Optional[List[str]]:
@@ -185,6 +203,7 @@ class CheckMixin:
 
     @staticmethod
     def _park_cursor(automator, frame) -> None:
+        automator.check_user_interruption()  # sonst würde ein Abbruch per Maus hier überschrieben
         win_api.set_cursor_pos(*frame.point(*md_layout.PARK_POINT))
         automator.last_bot_pos = win_api.get_cursor_pos()  # eigene Bewegung, kein Abbruch
         time.sleep(0.2)

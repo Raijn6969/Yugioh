@@ -220,8 +220,9 @@ class ImportFlowTest(unittest.TestCase):
         finished, log, clipboard, _ = self.run_import(game)
 
         self.assertEqual(+game.deck, +EXPECTED_DECK)
-        self.assertEqual(finished, {"success": True, "has_errors": False, "failed_cards": [], "notes": [],
-                                    "scan": None})  # ohne Kartenliste keine Kontrolle → kein Scan
+        self.assertEqual(finished, {"success": True, "has_errors": False, "failed_cards": [], "scan": None,
+                                    "notes": ["Das Deck konnte am Ende nicht kontrolliert werden – bitte kurz "
+                                              "ansehen."]})  # ohne Kartenliste keine Kontrolle → kein Scan
         # Artmage-Gruppe + Nerva per Archetyp-Suche, Rest einzeln
         self.assertEqual(game.searches, ["artmage", sanitize_name("Ash Blossom & Joyous Spring"),
                                          sanitize_name('Maxx "C"'), "The Fallen & The Virtuous"])
@@ -375,7 +376,8 @@ class ImportFlowTest(unittest.TestCase):
 
         self.assertEqual(game.trash_clicks, trash_before)  # Deck beim Fortsetzen NICHT geleert
         self.assertEqual(+game.deck, +EXPECTED_DECK)      # keine Karte doppelt
-        self.assertEqual((finished["success"], finished["has_errors"]), (True, False))
+        # Ohne Kartenliste keine Kontrolle → beim Fortsetzen nicht einfach "Erfolgreich"
+        self.assertEqual((finished["success"], finished["failed_cards"]), (True, ["Gesamtes Deck: nicht kontrolliert"]))
         self.assertIn("[FORTSETZEN] 3 Karten waren schon eingefügt", log)
         self.assertFalse(os.path.exists(self.resume_file))
 

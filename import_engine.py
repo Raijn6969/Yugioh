@@ -17,6 +17,7 @@ from card_engine import CardMatcher
 from window_automation import WindowAutomator, get_md_window_size
 from deck_counter import DeckCounter
 from card_db import CardDB, load_card_db
+from auto_calibration import deck_editor_visible
 import batch_planner
 import md_layout
 import resume_state
@@ -124,7 +125,7 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
         except Exception as e:
             dlog(f"\n[CRITICAL ERROR]: {e}\n{traceback.format_exc()}")
             message = str(e)
-            if self._progress:
+            if self._progress and self.preset_ids is None:  # ein Side-Tausch speichert nichts zum Fortsetzen
                 message += (f"\n\nFortschritt gespeichert ({len(self._progress)} Karten eingefügt). "
                             "Beim nächsten Start mit demselben Deck-Code kannst du fortsetzen.")
             self.status_callback("Abbruch / Fehler", BAD)
@@ -178,6 +179,12 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
 
         original_counts = Counter(card_ids)
         cards_ready, id_to_name_map = self._resolve_card_names(original_counts, self.config.get("LANGUAGE", "en"))
+        if not cards_ready:  # vor dem Leeren abbrechen: es gäbe nichts einzufügen
+            self.status_callback("Start nicht möglich", BAD)
+            self.finish_callback(success=False, has_errors=True, failed_cards=[],
+                                 message="YGOPRODeck kennt keine Karte aus diesem Deck-Code. "
+                                         "Das Deck im Spiel wurde nicht verändert.")
+            return None
         self.deck_names = id_to_name_map  # Namen in Spielsprache (für die Suche im Verlauf)
         self._deck_clean_names = {clean_text(sanitize_name(c.name)) for c in cards_ready}
         if self.config.get("DECK_COUNT"):
@@ -356,8 +363,17 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
             original_counts, id_to_name_map, successfully_added
         )
         if check is not None:
-            # Das gelesene Deck ist verlässlicher als die Buchführung über die Klicks
-            has_errors, popup_failed_cards = bool(check), check
+            # Das gelesene Deck ist verlässlicher als die Buchführung über die Klicks.
+            # Karten ohne Namen kennt die Kontrolle aber nicht → immer melden.
+            unknown = [f"Unbekannte ID {cid} ({amount}x fehlend)" for cid, amount in original_counts.items()
+                       if cid not in id_to_name_map]
+            popup_failed_cards = check + unknown
+            has_errors = bool(popup_failed_cards)
+        else:
+            self.notes.append("Das Deck konnte am Ende nicht kontrolliert werden – bitte kurz ansehen.")
+            if self.resume:  # Tausch/Fortsetzen: "schon eingefügt" ist ohne Kontrolle nur angenommen
+                has_errors = True
+                popup_failed_cards = popup_failed_cards + ["Gesamtes Deck: nicht kontrolliert"]
 
         minutes, secs = divmod(int(time.perf_counter() - import_t0), 60)
         dlog(f"\n[DAUER] Import in {minutes}:{secs:02d} min abgeschlossen.")
@@ -398,6 +414,14 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
             return (f"Die Fenstergröße von Master Duel hat sich seit der Kalibrierung geändert "
                     f"({calibrated[0]}×{calibrated[1]} → {size[0]}×{size[1]}). Bitte neu kalibrieren.")
         frame = md_layout.md_frame()
+        if frame and frame.is_16_9:
+            try:  # vor dem ersten Klick: sonst klickt der Import im Menü oder Duell herum
+                with mss.MSS() as sct:
+                    if not deck_editor_visible(sct, frame, self.tesseract_cmd):
+                        return ("Der Deck-Editor ist nicht zu sehen. Bitte in Master Duel ein Deck zum Bearbeiten "
+                                "öffnen (nichts davor legen) und erneut starten.")
+            except RuntimeError as e:  # Texterkennung antwortet nicht: nicht deswegen blockieren
+                dlog(f"[CHECK] Deck-Editor nicht prüfbar ({e}) → weiter.")
         origin = [frame.left, frame.top] if frame else None
         if not calibrated:
             # Ältere Kalibrierung ohne gespeicherte Größe: aktuellen Stand als Referenz merken
@@ -456,7 +480,7 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
 
     def _resolve_card_names(self, original_counts: Counter, lang: str) -> Tuple[List[DeckCard], Dict[str, str]]:
         self.status_callback("API Check...", INFO)
-        names = fetch_card_names(list(original_counts.keys()), lang)
+        names = fetch_card_names(list(original_counts.keys()), lang, strict=True)
 
         cards_ready = []
         id_to_name_map = {}
@@ -504,6 +528,9 @@ class DeckImporterCore(MemoryMixin, CheckMixin, GridMixin, ScanMixin):
         """Speicher-Modus fiel aus → ab jetzt das gespeicherte Tempo (nie schneller als die Selbstheilung)."""
         saved = SPEED_MULTIPLIERS.get(self.config.get("SPEED_PROFILE", "normal"), 1.0)
         self.speed_mult = max(self.speed_mult, saved)
+        for counter in (self.deck_counter, self.extra_counter):
+            if counter:  # im Speicher-Modus wurde nicht mitgezählt → Stand neu lesen
+                counter.value = counter.read()
         dlog(f"[TEMPO] Texterkennung statt Speicher → gespeichertes Tempo, ×{self.speed_mult:.2f}")
 
 

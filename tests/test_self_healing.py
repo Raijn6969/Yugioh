@@ -19,18 +19,27 @@ GOOD_CONFIG = {"SEARCH_BAR": [1404, 245], "FIRST_CARD": [1390, 400], "TRASH_BTN"
 
 
 class PreflightTest(unittest.TestCase):
-    def preflight(self, config=None, tesseract=None, size=(1920, 1080), screen=(0, 0, 1920, 1080), origin=None):
+    def preflight(self, config=None, tesseract=None, size=(1920, 1080), screen=(0, 0, 1920, 1080), origin=None,
+                  editor=True):
         core = make_core()
         core.config = dict(GOOD_CONFIG if config is None else config)
         frame = ie.md_layout.Frame(*origin, *size) if origin and size else None
         with mock.patch.object(ie.vision_engine, "check_tesseract", return_value=tesseract), \
                 mock.patch.object(ie.md_layout, "md_frame", return_value=frame), \
                 mock.patch.object(ie, "get_md_window_size", return_value=size), \
-                mock.patch.object(ie.win_api, "virtual_screen_rect", return_value=screen):
+                mock.patch.object(ie.win_api, "virtual_screen_rect", return_value=screen), \
+                mock.patch.object(ie.mss, "MSS"), \
+                mock.patch.object(ie, "deck_editor_visible", side_effect=[editor]):
             return core._preflight(), core
 
     def test_all_good(self):
         problem, _ = self.preflight()
+        self.assertIsNone(problem)
+
+    def test_deck_editor_must_be_visible(self):
+        problem, _ = self.preflight(origin=(0, 0), editor=False)
+        self.assertIn("Deck-Editor ist nicht zu sehen", problem)
+        problem, _ = self.preflight(origin=(0, 0), editor=RuntimeError("Zeitüberschreitung"))
         self.assertIsNone(problem)
 
     def test_tesseract_missing(self):

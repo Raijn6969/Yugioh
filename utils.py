@@ -85,11 +85,12 @@ def _cache_key(cid: str, lang: str) -> str:
     return cid if lang == "en" else f"{lang}:{cid}"
 
 
-def _fetch_uncached(card_ids, lang: str, cache: dict, result: dict) -> None:
-    """Holt alle noch fehlenden IDs mit EINER Anfrage (bis zu 3 Versuche) und cacht sie."""
+def _fetch_uncached(card_ids, lang: str, cache: dict, result: dict) -> bool:
+    """Holt alle noch fehlenden IDs mit EINER Anfrage (bis zu 3 Versuche) und cacht sie.
+    Returns: True, wenn die Anfrage gescheitert ist (kein Netz/Server) – nicht, wenn die API Karten nicht kennt."""
     missing = [cid for cid in card_ids if cid not in result]
     if not missing:
-        return
+        return False
     fetched = None
     for attempt in range(3):
         try:
@@ -107,9 +108,10 @@ def _fetch_uncached(card_ids, lang: str, cache: dict, result: dict) -> None:
         # Kartentyp ist sprachunabhängig (von der API immer englisch, z.B. "Fusion Monster")
         cache.update({_type_key(cid): typ for cid, (_, typ) in fetched.items() if typ})
         _save_cache()
+    return fetched is None
 
 
-def fetch_card_names(card_ids, lang: str = "en") -> dict:
+def fetch_card_names(card_ids, lang: str = "en", strict: bool = False) -> dict:
     """
     Löst alle Karten-IDs zu Namen auf: erst aus dem Cache, der Rest mit einer gebündelten
     API-Anfrage (statt eine Anfrage pro Karte). Das bleibt sicher unter dem YGOPRODeck-Limit
@@ -118,22 +120,27 @@ def fetch_card_names(card_ids, lang: str = "en") -> dict:
     Hat eine Karte keinen Namen in der gewählten Sprache (z.B. manche Karten auf Deutsch),
     wird der englische Name verwendet, damit sie nicht ganz aus dem Import fällt.
     Returns: {cid: name} für alle auflösbaren IDs.
+    strict=True: RuntimeError, wenn Namen fehlen, weil die Anfrage gescheitert ist.
     """
     cache = _load_cache()
     ids = [str(c) for c in card_ids]
     result = {cid: cache[_cache_key(cid, lang)] for cid in ids if _cache_key(cid, lang) in cache}
-    _fetch_uncached(ids, lang, cache, result)
+    failed = _fetch_uncached(ids, lang, cache, result)
 
     if lang != "en":
         still_missing = [cid for cid in ids if cid not in result]
         if still_missing:
             english = {cid: cache[_cache_key(cid, "en")] for cid in still_missing
                        if _cache_key(cid, "en") in cache}
-            _fetch_uncached(still_missing, "en", cache, english)
+            failed = _fetch_uncached(still_missing, "en", cache, english)
             for cid, name in english.items():
                 dlog(f"[API] Kein Name in Sprache '{lang}' für ID {cid} → englischer Name: '{name}'")
             result.update(english)
 
+    unresolved = len(set(ids) - set(result))
+    if strict and failed and unresolved:
+        raise RuntimeError(f"Für {unresolved} Karten fehlt der Name, YGOPRODeck ist nicht erreichbar. "
+                           f"Das Deck im Spiel wurde nicht verändert.")
     return result
 
 

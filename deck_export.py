@@ -174,6 +174,13 @@ def check_layout(mask: np.ndarray, frame: md_layout.Frame, zones) -> Optional[st
     zones: [(Name, Positionen, Spalten)]. Returns: Fehlermeldung oder None.
     """
     for name, positions, columns in zones:
+        first_y, rows = ((md_layout.MAIN_FIRST_CARD[1], md_layout.MAIN_ROWS) if name == "Main"
+                         else (md_layout.EXTRA_FIRST_Y, md_layout.EXTRA_ROWS))
+        # Volle letzte Reihe (oder 0 Karten): Der Anfang der nächsten muss leer sein, sonst ist die Zahl zu klein
+        used = len(positions) // columns
+        if len(positions) % columns == 0 and used < rows:
+            if card_coverage(mask, frame, md_layout.MAIN_FIRST_CARD[0], first_y + used * md_layout.ROW_PITCH) > 0.5:
+                return f"{name}: mehr Karten zu sehen als gezählt ({len(positions)})"
         if not positions:
             continue
         misses = [i for i, (x, y) in enumerate(positions) if card_coverage(mask, frame, x, y) < 0.25]
