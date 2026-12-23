@@ -1277,6 +1277,9 @@ class DarkMenuTest(unittest.TestCase):
     def test_popup_at_puts_bottom_right_corner_at_point_inside_work_area(self):
         from dark_menu import DarkMenu
         import dark_menu
+        import motion
+        motion.set_enabled(False)  # sofort an der Endposition
+        self.addCleanup(motion.set_enabled, True)
         menu = DarkMenu(self.root)
         menu.add_command(label="Beenden", command=lambda: None)
 
@@ -1292,6 +1295,50 @@ class DarkMenuTest(unittest.TestCase):
             self.assertEqual((menu.window.winfo_rootx(), menu.window.winfo_rooty()), (0, 0))
         menu.close()
         self.assertFalse(menu.is_open)
+
+    def test_popup_at_slides_in_from_the_point_and_survives_closing(self):
+        from dark_menu import DarkMenu
+        import dark_menu
+        menu = DarkMenu(self.root)
+        menu.add_command(label="Beenden", command=lambda: None, tint="#c93a35")
+        with mock.patch.object(dark_menu.win_api, "work_area", lambda: (0, 0, 800, 600)):
+            for y, below in ((590, True), (0, False)):  # Taskleiste unten / oben
+                menu.popup_at(500, y)
+                win, seen = menu.window, []
+                end = time.time() + 0.5
+                while time.time() < end:
+                    seen.append(win.winfo_y())
+                    self.root.update()
+                self.assertGreater(len(set(seen)), 3)
+                self.assertEqual(seen[-1], 590 - win.winfo_height() if below else 0)
+                self.assertEqual(max(seen) > seen[-1], below)
+                self.assertEqual(float(win.wm_attributes("-alpha")), 1.0)
+            menu.popup_at(500, 590)
+            menu.close()  # mitten in der Bewegung
+        with mock.patch.object(self.root, "report_callback_exception") as failed:
+            for _ in range(5):
+                self.root.update()
+                time.sleep(0.01)
+        failed.assert_not_called()
+
+    def test_button_reacts_on_press_and_runs_on_release_inside(self):
+        from dark_menu import DarkMenu
+        clicked = []
+        menu = DarkMenu(self.root)
+        menu.add_command("Neustart", lambda: clicked.append(True), icon="\uE72C", tint="#d98a4e")
+        menu.popup_at(500, 500)
+        self.root.update()
+        row = menu.window.winfo_children()[0].winfo_children()[0]
+        looks = [row.itemcget(1, "image")]
+        for event in ("<Enter>", "<ButtonPress-1>"):
+            row.event_generate(event)
+            looks.append(row.itemcget(1, "image"))
+        self.assertEqual(len(set(looks)), 3)  # Ruhe, Maus darüber, gedrückt
+        row.event_generate("<ButtonRelease-1>", x=5, y=-20)  # daneben losgelassen = abgebrochen
+        self.assertEqual((clicked, menu.is_open), ([], True))
+        row.event_generate("<ButtonPress-1>", x=5, y=5)
+        row.event_generate("<ButtonRelease-1>", x=5, y=5)
+        self.assertEqual((clicked, menu.is_open), ([True], False))
 
     def test_label_is_not_clickable_and_rows_grow_with_row_pady(self):
         from dark_menu import DarkMenu
@@ -1363,7 +1410,6 @@ class DarkMenuTest(unittest.TestCase):
 
     def test_tray_menu_content_and_actions(self):
         import tray
-        from window_style import BAD
         calls = []
         icon = tray.TrayIcon.__new__(tray.TrayIcon)
         icon._icon, icon._menu, icon._title, icon._update_version = None, None, "MD Importer 9.5.2", None
@@ -1375,33 +1421,32 @@ class DarkMenuTest(unittest.TestCase):
                 mock.patch("autostart.set_enabled", lambda on: state.update(on=on)):
             icon.show_menu(self.root, 500, 500)
             self.assertEqual([i.get("label") for i in icon._menu.items],
-                             ["MD Importer", None, "Fehlerbericht erstellen", "Diagnose kopieren", None,
-                              "Mit Windows starten", None, "Neustart", "Beenden"])
+                             ["MD Importer", "Fehlerbericht erstellen", "Diagnose kopieren", "Mit Windows starten",
+                              "Neustart", None, "Beenden"])
             self.assertTrue(icon._menu.items[0]["disabled"])
             self.assertEqual(icon._menu.items[0]["badge"], "9.5.2")
-            self.assertTrue(icon._menu.items[5]["variable"].get())  # Schalter = Registry
+            self.assertTrue(icon._menu.items[3]["variable"].get())  # Schalter = Registry
             # Alle klickbaren Punkte tragen Symbole; Hover auf Schalter und Beenden läuft fehlerfrei
             clickable = [i for i in icon._menu.items if not i.get("separator") and not i.get("disabled")]
             self.assertTrue(all(i.get("icon") for i in clickable))
+            self.assertEqual(len({i["tint"] for i in clickable}), 5)  # jeder Knopf hat seine eigene Farbe
             rows = icon._menu.window.winfo_children()[0].winfo_children()
-            for idx in (5, len(rows) - 1):
+            for idx in (3, len(rows) - 1):
                 rows[idx].event_generate("<Enter>")
                 rows[idx].event_generate("<Leave>")
-            icon._menu.invoke(3)  # Diagnose kopieren
-            icon._menu.invoke(5)  # Mit Windows starten
+            icon._menu.invoke(2)  # Diagnose kopieren
+            icon._menu.invoke(3)  # Mit Windows starten
             self.assertFalse(state["on"])
             icon.set_update("9.6")
             icon.show_menu(self.root, 500, 500)   # ersetzt das offene Menü
-            self.assertFalse(icon._menu.items[6]["variable"].get())
+            self.assertFalse(icon._menu.items[4]["variable"].get())
             self.assertEqual(icon._menu.items[1]["label"], "Update auf 9.6 installieren")
             self.assertEqual(icon._menu.items[1]["icon"], "\uE896")
+            self.assertEqual([i for i in icon._menu.items if i.get("primary")], [icon._menu.items[1]])
             icon._menu.invoke(1)
             icon.show_menu(self.root, 500, 500)
             icon._menu.invoke(len(icon._menu.items) - 1)
         self.assertEqual(calls, ["diagnose", "update", "quit"])
-        self.assertEqual(icon._menu.items[-1]["fg"], BAD)
-        self.assertEqual(icon._menu.items[-1]["hover"], tray.QUIT_HOVER)
-        self.assertEqual(icon._menu.items[-1]["hover_fg"], "#ffffff")
         icon.stop()
 
 
