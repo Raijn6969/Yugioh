@@ -177,7 +177,8 @@ def create_tables(con: sqlite3.Connection) -> None:
     # Konamis interne Karten-ID (steht im Speicher von Master Duel) für jeden Passcode (auch Artworks)
     con.execute("CREATE TABLE IF NOT EXISTS konami (id TEXT PRIMARY KEY, konami_id INTEGER, name TEXT)")
     con.execute("CREATE INDEX IF NOT EXISTS konami_by_kid ON konami (konami_id)")
-    # Artworks, die nur Master Duel kennt (eigene Konami-ID, YGOPRODeck fehlt sie): im Import gelernt
+    # Artworks, die nur Master Duel kennt (eigene Konami-ID, YGOPRODeck fehlt sie): im Import gelernt, die
+    # Grunddatenbank bringt die aus md_artworks.json mit
     con.execute("CREATE TABLE IF NOT EXISTS konami_alias (konami_id INTEGER PRIMARY KEY, id TEXT)")
     # Aus den Deck-Guides von Master Duel Meta nachgeladen (starter_guides)
     con.execute("""CREATE TABLE IF NOT EXISTS starter_guide (
@@ -613,9 +614,15 @@ class CardStatsDB:
         return dict(result)
 
     def konami_aliases(self) -> Dict[int, str]:
-        """{Konami-ID: Passcode} der Artworks, die nur Master Duel kennt (im Import gelernt)."""
-        with self._connect() as con:
-            return dict(con.execute("SELECT konami_id, id FROM konami_alias"))
+        """{Konami-ID: Passcode} der Artworks, die nur Master Duel kennt (mitgeliefert und im Import gelernt)."""
+        result: Dict[int, str] = {}
+        for base in reversed(self._sources()):  # eigene Datei zuletzt → überschreibt
+            try:
+                with self._connect(base) as con:
+                    result.update(con.execute("SELECT konami_id, id FROM konami_alias"))
+            except sqlite3.OperationalError:  # ältere Grunddatenbank ohne Tabelle
+                pass
+        return result
 
     def learn_konami_alias(self, konami_id: int, passcode: str) -> None:
         """Ein Artwork aus Master Duel (eigene Konami-ID) einer Karte zuordnen – gilt ab dem nächsten Import."""

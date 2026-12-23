@@ -5,6 +5,8 @@ Extras-Stats. Sie wird mit der exe ausgeliefert, damit die Stats ab dem ersten S
 MD_Importer.spec ruft das beim Bauen automatisch auf, wenn die Datei fehlt oder älter als
 MAX_AGE_DAYS ist. Von Hand:
     .venv\\Scripts\\python.exe build_card_db.py
+Vor einem Release die inzwischen gelernten Artworks aus der eigenen Datenbank in md_artworks.json übernehmen:
+    .venv\\Scripts\\python.exe build_card_db.py --artworks
 """
 
 import json
@@ -12,15 +14,18 @@ import os
 import sqlite3
 import sys
 import time
+from contextlib import closing
+from urllib.request import pathname2url
 
 import requests
 
-from card_stats import BASE_DB_NAME, cards_from_api, create_tables, konami_rows, store_auto
+from card_stats import BASE_DB_NAME, DB_FILE, cards_from_api, create_tables, konami_rows, store_auto
 from utils import YGOPRO_API_URL
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 TARGET = os.path.join(PROJECT_DIR, BASE_DB_NAME)
 STARTER_LIST = os.path.join(PROJECT_DIR, "starter_list.json")
+ARTWORKS = os.path.join(PROJECT_DIR, "md_artworks.json")  # {Konami-ID: Passcode}: Artworks nur aus Master Duel
 MAX_AGE_DAYS = 14
 
 
@@ -40,6 +45,23 @@ def curated_rows(cards: dict, path: str = STARTER_LIST) -> list:
     return rows
 
 
+def artwork_rows(path: str = ARTWORKS) -> list:
+    """md_artworks.json → [(Konami-ID, Passcode)]"""
+    with open(path, encoding="utf-8") as f:
+        return [(int(kid), cid) for kid, cid in json.load(f).items()]
+
+
+def collect_artworks(own_db: str, path: str = ARTWORKS) -> int:
+    """Gelernte Artworks der eigenen Datenbank (nur gelesen) in md_artworks.json ergänzen. Returns: Anzahl darin."""
+    rows = dict(artwork_rows(path)) if os.path.exists(path) else {}
+    with closing(sqlite3.connect(f"file:{pathname2url(os.path.abspath(own_db))}?mode=ro", uri=True)) as con:
+        rows.update(con.execute("SELECT konami_id, id FROM konami_alias"))
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump({str(kid): rows[kid] for kid in sorted(rows)}, f, indent=2)
+        f.write("\n")
+    return len(rows)
+
+
 def build(path: str = TARGET) -> int:
     """Lädt alle Karten (eine Anfrage, ~25 MB) und schreibt die Datenbank. Returns: Anzahl Einträge."""
     resp = requests.get(YGOPRO_API_URL, params={"misc": "yes"}, timeout=120)  # misc: Konami-IDs
@@ -57,6 +79,7 @@ def build(path: str = TARGET) -> int:
                         [(*info, now) for info in cards.values()])
         con.executemany("INSERT OR REPLACE INTO starter_curated VALUES (?, ?, ?)", curated_rows(cards))
         con.executemany("INSERT OR REPLACE INTO konami VALUES (?, ?, ?)", konami_rows(data))
+        con.executemany("INSERT OR REPLACE INTO konami_alias VALUES (?, ?)", artwork_rows())
         store_auto(con, cards.values())  # Starter-Einstufung nach den Textregeln, mit Regel-Version
         con.commit()
         con.execute("VACUUM")
@@ -80,12 +103,12 @@ def _has_konami_ids(path: str) -> bool:
 
 def ensure_fresh(path: str = TARGET) -> None:
     """
-    Für den Build: neu bauen, wenn die Datei fehlt, zu alt ist oder starter_list.json / die Starter-Regeln
-    geändert wurden (offline → alte Datei behalten).
+    Für den Build: neu bauen, wenn die Datei fehlt, zu alt ist oder starter_list.json, md_artworks.json bzw. die
+    Starter-Regeln geändert wurden (offline → alte Datei behalten).
     """
     if os.path.exists(path) and _has_konami_ids(path):
         age = time.time() - os.path.getmtime(path)
-        sources = (STARTER_LIST, os.path.join(PROJECT_DIR, "starter_rules.py"))
+        sources = (STARTER_LIST, ARTWORKS, os.path.join(PROJECT_DIR, "starter_rules.py"))
         if age < MAX_AGE_DAYS * 86400 and all(os.path.getmtime(s) <= os.path.getmtime(path) for s in sources):
             return
     try:
@@ -98,6 +121,9 @@ def ensure_fresh(path: str = TARGET) -> None:
 
 
 if __name__ == "__main__":
+    if "--artworks" in sys.argv:
+        print(f"{collect_artworks(DB_FILE)} Artworks -> {ARTWORKS}")
+        sys.exit(0)
     count = build()
     print(f"{count} Karten -> {TARGET} ({os.path.getsize(TARGET) / 1e6:.1f} MB)")
     sys.exit(0)

@@ -1,5 +1,6 @@
 """Speicher-Modus: Speicher lesen und Import mit Karten-IDs statt Texterkennung."""
 
+import contextlib
 import json
 import os
 import struct
@@ -288,6 +289,24 @@ class KonamiAliasTest(unittest.TestCase):
         db.learn_konami_alias(23490, "24094653")
         self.assertEqual(db.konami_passcodes()[23490], "24094653")
         self.assertEqual(db.konami_names()[23490], "Polymerization")
+
+    def test_shipped_artworks_are_known_from_the_start(self):
+        import sqlite3
+        import build_card_db
+        from card_stats import CardStatsDB, create_tables
+        folder = tempfile.mkdtemp()
+        own, base, listing = (os.path.join(folder, n) for n in ("own.db", "base.db", "artworks.json"))
+        CardStatsDB(own, fetch=mock.Mock(), base_path=None).learn_konami_alias(23490, "24094653")
+        self.assertEqual(build_card_db.collect_artworks(own, listing), 1)
+        self.assertEqual(build_card_db.collect_artworks(own, listing), 1)  # nichts doppelt
+        with contextlib.closing(sqlite3.connect(base)) as con, con:
+            create_tables(con)
+            con.execute("INSERT INTO konami VALUES ('24094653', 4837, 'Polymerization')")
+            con.executemany("INSERT INTO konami_alias VALUES (?, ?)", build_card_db.artwork_rows(listing))
+        db = CardStatsDB(os.path.join(folder, "friend.db"), fetch=mock.Mock(), base_path=base)
+        self.assertEqual((db.konami_passcodes()[23490], db.konami_names()[23490]), ("24094653", "Polymerization"))
+        db.learn_konami_alias(23490, "1")  # selbst gelernt geht vor
+        self.assertEqual(db.konami_passcodes()[23490], "1")
 
 
 class MemoryImportTest(unittest.TestCase):
