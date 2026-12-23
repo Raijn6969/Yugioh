@@ -813,7 +813,7 @@ class ExtrasPanelTest(unittest.TestCase):
         # Ash ×2 + 35 andere (Text von Ash) sind Handtraps
         self.assertEqual((self.panel.starter_kpi.copies, self.panel.starter_kpi.text), (3, "33,8 %"))
         self.assertEqual((self.panel.handtrap_kpi.copies, self.panel.handtrap_kpi.text), (37, "100,0 %"))
-        self.assertEqual(self.panel._counts_text(), "40 Karten im Main Deck, 1 im Extra Deck")
+        self.assertEqual(self.panel._counts_text(), "40 Karten, 1 im Extra Deck")
 
     def test_overview_shows_the_distribution_on_the_opening_hand(self):
         self.panel.set_scan(self.scan)
@@ -1068,7 +1068,7 @@ class ExtrasPanelTest(unittest.TestCase):
         with mock.patch.object(extras_panel.threading, "Thread", ImmediateThread):
             history.action_buttons["Ansehen"].invoke()
         self.pump(0.2)
-        self.assertEqual(self.panel.back_btn.winfo_manager(), "pack")
+        self.assertEqual(self.panel.back_btn.winfo_manager(), "place")
         self.panel.back_btn.invoke()
         self.pump(0.2)
         self.assertEqual(self.panel.back_btn.winfo_manager(), "")

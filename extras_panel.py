@@ -29,6 +29,7 @@ from typing import Callable, Dict, List, Optional
 
 from PIL import Image, ImageTk
 
+import artwork
 import autostart
 import card_images
 import md_layout
@@ -43,7 +44,7 @@ from deck_wall import CardWall, Kpi, WallCard, percent as pct
 from draw_odds import HAND_FIRST, p_at_least, p_exactly
 from hover_card import HoverCard, HoverContent, HoverRow
 from options_view import OptionsView
-from rounded_button import RoundedButton, close_button, icon_button
+from rounded_button import RoundedButton, icon_button
 from ui_parts import EDGE_PAD, Meter, Rail, Segment, Skeleton, Strip, add_tip
 from window_style import (BAD, BG, GOOD, HAND, INFO, MUTED, RAIL, SIZE_HEAD, SIZE_NUM, SIZE_SMALL, SIZE_TEXT,
                           SIZE_TITLE,
@@ -66,6 +67,7 @@ POLL_MS = 50          # Wie oft die Maus geprüft wird
 SHOW_DELAY = 0.12     # So lange muss die Maus auf einer Karte liegen, bevor das Info-Fenster kommt/wechselt
 HIDE_DELAY = 0.3      # Lücken zwischen Karten überbrücken: erst nach so langer Zeit ohne Karte ausblenden
 CALM_AFTER_MS = 4000  # Erfolgsmeldungen weichen danach der Kartenzahl
+HEAD, DECK_HEAD = 43, 120  # Höhe des Kopfs und des ganzen Deckbildes in der Deck-Ansicht
 MIN_WIDTH = 550       # Mindestbreite des Fensters bei 1080p (der Inhalt braucht sie)
 FRAME_REFRESH = 0.5   # Sekunden, bis die Fensterposition von Master Duel neu abgefragt wird
 
@@ -156,6 +158,7 @@ class ExtrasPanel:
         self._switching = False                # Wechsel zwischen zwei Ansichten: die Deck-Ansicht blitzt nicht auf
         self._shown = None                     # Ansicht, die gerade zu sehen ist
         self._slide = None
+        self._covers: tuple = ()               # Titelkarten des angezeigten Decks (Kopf, Farbe)
         self._width = int(MIN_WIDTH * scale)   # _place_over_card_list setzt die echte Breite
         self._picked: Optional[str] = None     # angeklickte Karte (unten in der Leiste)
         self._focus: Optional[str] = None      # "starter"/"handtrap": nur diese Karten sind hell
@@ -203,59 +206,54 @@ class ExtrasPanel:
                                     for item in items], s)
         self.rail.place(x=0, y=0, relheight=1)
         left, pad = self.rail.closed_width, int(EDGE_PAD * s)
-        main = tk.Frame(self.win, bg=BG)
-        main.place(x=left + pad, y=0, relwidth=1, width=-left - pad, relheight=1)
-
-        header = tk.Frame(main, bg=BG, height=int(32 * s))
-        header.pack(fill=tk.X, padx=(0, int(9 * s)), pady=(int(12 * s), 0))
-        header.pack_propagate(False)
-        close_btn = close_button(header, self.close, s)
-        close_btn.pack(side=tk.RIGHT)
-        add_tip(close_btn, "Schließen", s)
-        self.header_slot = tk.Frame(header, bg=BG)  # Knöpfe der offenen Ansicht
-        self.header_slot.pack(side=tk.RIGHT, padx=(0, int(6 * s)))
-        self.back_btn = icon_button(header, "\uE72B", self._back_to_history, s)
+        self._pad = pad
+        # Kopf über die ganze Breite: Deckfarbe und Kartenbilder, darauf Titel und Knöpfe
+        self.head = artwork.Banner(self.win, s, HEAD, width=int(MIN_WIDTH * s) - left, folder=self.image_folder,
+                                   on_colors=self.rail.set_accent, loads=False)
+        self.head.place(x=left, y=0, relwidth=1, width=-left)
+        self.close_btn = icon_button(self.head, "\uE8BB", self.close, s, role="danger", size=SIZE_SMALL - 1)
+        add_tip(self.close_btn, "Schließen", s)
+        self.head.put(self.close_btn, 10, 7, right=True)
+        self.header_slot = tk.Frame(self.head, bg=BG)  # Knöpfe der offenen Ansicht
+        self.back_btn = icon_button(self.head, "\uE72B", self._back_to_history, s)
         add_tip(self.back_btn, "Zurück zum Verlauf", s)
-        self.title_label = tk.Label(header, text="Deck", fg=TEXT, bg=BG, font=font(SIZE_HEAD, s, bold=True), padx=0,
-                                    bd=0)
-        self.title_label.pack(side=tk.LEFT)
+        self.title_label = self.head.text(EDGE_PAD, HEAD / 2, SIZE_HEAD, bold=True, anchor="w")
         self.deck_note = tk.StringVar(master=self.win)
-        self.note_label = tk.Label(header, textvariable=self.deck_note, fg=MUTED, bg=BG, font=self.font_small)
-        self.note_label.pack(side=tk.LEFT, padx=(int(6 * s), 0), pady=(int(4 * s), 0))
+        self.note_label = self.head.text(EDGE_PAD, HEAD / 2 + 1, SIZE_SMALL, fg=artwork.SOFT, anchor="w")
         self._winrate_text = ""
-        add_tip(self.note_label, lambda: self._winrate_text if self._shown is None else "", s)
-        self.stage = tk.Frame(main, bg=BG)          # hier liegt die offene Ansicht
-        self.stage.pack(fill=tk.BOTH, expand=True, pady=(0, pad))
+        self.stage = tk.Frame(self.win, bg=BG)          # hier liegt die offene Ansicht
+        self.stage.place(x=left, y=int(HEAD * s), relwidth=1, width=-left, relheight=1, height=-int(HEAD * s))
 
         self._build_deck()
         self._build_options()
         self.rail.select("Deck")
         self._show_header(None)
-        self.deck_body.place(x=0, y=0, relwidth=1, relheight=1)
+        self._place_view(None)
 
     def _build_deck(self) -> None:
         s, pad = self.s, int(EDGE_PAD * self.s)
         body = self.deck_body = tk.Frame(self.stage, bg=BG)
-        self.status_label = tk.Label(body, text="", fg=INFO, bg=BG, font=self.font_small, anchor="w",
-                                     justify=tk.LEFT, padx=0, bd=0)
-        self.status_label.pack(fill=tk.X, padx=(0, pad))
-        numbers = tk.Frame(body, bg=BG)
-        numbers.pack(fill=tk.X, padx=(0, pad), pady=(int(4 * s), int(4 * s)))
-        self.starter_kpi = Kpi(numbers, "Starter", GOOD, lambda: self._set_focus("starter"), s)
-        self.handtrap_kpi = Kpi(numbers, "Handtrap", HAND, lambda: self._set_focus("handtrap"), s)
-        self.starter_kpi.pack(side=tk.LEFT, padx=(0, int(4 * s)))
-        self.handtrap_kpi.pack(side=tk.LEFT)
+        # Statuszeile und Kennzahlen auf dem unteren Teil des Deckbildes (der obere ist der Kopf)
+        self.deck_banner = artwork.Banner(body, s, DECK_HEAD - HEAD, top=HEAD, width=int(MIN_WIDTH * s)
+                                          - self.rail.closed_width, folder=self.image_folder, loads=False)
+        self.deck_banner.pack(fill=tk.X)
+        self.status_label = self.deck_banner.text(EDGE_PAD, 0, SIZE_SMALL, fg=INFO)
+        self.status_label.tip(lambda: self._winrate_text)
+        self.starter_kpi = Kpi(self.deck_banner, "Starter", GOOD, lambda: self._set_focus("starter"), s)
+        self.handtrap_kpi = Kpi(self.deck_banner, "Handtrap", HAND, lambda: self._set_focus("handtrap"), s)
+        self.deck_banner.put(self.starter_kpi, EDGE_PAD, 23)
+        self.deck_banner.put(self.handtrap_kpi, EDGE_PAD + Kpi.WIDTH + 4, 23)
         add_tip(self.starter_kpi, "Chance auf mindestens einen Starter. Klick zeigt nur die Starter", s)
         add_tip(self.handtrap_kpi, "Chance auf mindestens eine Handtrap. Klick zeigt nur die Handtraps", s)
-        self.sort_btn = RoundedButton(numbers, command=self._toggle_order, font=self.font_strong, padx=int(9 * s),
+        self.sort_btn = RoundedButton(self.deck_banner, command=self._toggle_order, font=self.font_strong, padx=int(9 * s),
                                       pady=int(5 * s))
-        self.sort_btn.pack(side=tk.RIGHT)
         self.strip = Strip(body, s)
-        self.strip.pack(side=tk.BOTTOM, fill=tk.X, padx=(0, pad), pady=(int(8 * s), 0))
+        self.strip.pack(side=tk.BOTTOM, fill=tk.X, padx=pad, pady=(int(8 * s), pad))
         self.wall = CardWall(body, s, self._on_pick, self.image_folder)
         self.wall.by_role = bool(self.settings.get(BY_ROLE_KEY, True))
-        self.wall.pack(fill=tk.BOTH, expand=True)
+        self.wall.pack(fill=tk.BOTH, expand=True, padx=(pad, 0))
         self._show_order()
+        self.deck_banner.put(self.sort_btn, EDGE_PAD, 33, right=True)
         self.calc_vars = {key: tk.IntVar(master=self.win, value=value) for key, value in (
             ("deck", 40), ("copies", 3), ("hand", HAND_FIRST), ("min", 1))}
 
@@ -594,7 +592,8 @@ class ExtrasPanel:
         from history_panel import HistoryPanel  # importiert die Farben von hier
         self._close_side_panels()  # lägen an derselben Stelle
         self.history = HistoryPanel(self.stage, self.stats_db, on_import=self._import_code, on_copy=self._copy_code,
-                                    on_close=self._on_history_closed, on_open=self._open_history_entry, state=state)
+                                    on_close=self._on_history_closed, on_open=self._open_history_entry, state=state,
+                                    image_folder=self.image_folder)
         self._refresh_nav()
 
     def _open_history_entry(self, entry) -> None:
@@ -623,7 +622,7 @@ class ExtrasPanel:
         self._close_side_panels()  # lägen an derselben Stelle
         self.winrate = WinratePanel(self.stage, self.stats_db, self.settings, self.save_settings,
                                     on_open=self._open_winrate_deck, on_close=self._on_winrate_closed,
-                                    tracking=self.read_method.get() == "memory")
+                                    tracking=self.read_method.get() == "memory", image_folder=self.image_folder)
         self._refresh_nav()
 
     def _close_winrate(self) -> None:
@@ -672,26 +671,54 @@ class ExtrasPanel:
         for other in self.stage.place_slaves():
             if other is not view:
                 other.place_forget()
+        self._place_view(panel)
+
+    def _place_view(self, panel) -> None:
+        """Ansicht einsetzen. Mit eigenem Deckbild (`banner`) reicht sie bis an den Rand und führt das Bild des Kopfs
+        fort; die übrigen haben Rand und gleiten ein Stück herein."""
         if self._slide is not None:
             self._slide.cancel()
-        offset = int(12 * self.s)
-        view.place(x=0, y=offset if motion.enabled() else 0, relwidth=1, relheight=1)
-        self._slide = motion.tween(view, motion.STANDARD, lambda q: view.place(
-            x=0, y=round(offset * (1 - q)), relwidth=1, relheight=1))
+            self._slide = None
+        view, banner = (self.deck_body, self.deck_banner) if panel is None else (
+            panel.win, getattr(panel, "banner", None))
+        for other in (self.deck_banner, getattr(self.history, "banner", None), getattr(self.winrate, "banner", None)):
+            if other is not None and other is not banner:
+                other.twin = None  # nur die offene Ansicht bestimmt den Kopf
+        if banner is not None:
+            view.place(x=0, y=0, width=0, height=0, relwidth=1, relheight=1)
+            if panel is None:
+                self._show_art()
+            banner.join(self.head)
+            return
+        self._show_art()
+        offset, pad = int(12 * self.s), self._pad
+        place = dict(x=pad, relwidth=1, width=-pad, relheight=1, height=-pad)
+        view.place(y=offset if motion.enabled() else 0, **place)
+        self._slide = motion.tween(view, motion.STANDARD, lambda q: view.place(y=round(offset * (1 - q)), **place))
+
+    def _show_art(self) -> None:
+        """Titelkarten des Decks in den Kopf und über die Kartenwand."""
+        self.deck_banner.show(artwork.Look(self._covers, DECK_HEAD, shade=62))
+        if self._shown is not None and not hasattr(self._shown, "banner"):
+            self.head.show(artwork.Look(self._covers, HEAD))
 
     def _show_header(self, name: Optional[str]) -> None:
         """Titel, Text daneben und Knöpfe der offenen Ansicht."""
         for child in self.header_slot.winfo_children():
             child.destroy()
         panel, s = self._shown, self.s
-        self.back_btn.pack_forget()
+        self.back_btn.place_forget()
+        self.title_label.move(int(EDGE_PAD * s), int(HEAD / 2 * s))
         if panel is None:
             self.rescan_btn = RoundedButton(self.header_slot, text="Neu scannen", command=self._rescan,
                                             font=self.font_bold, padx=int(12 * s), pady=int(4 * s))
             self.rescan_btn.config(state=tk.DISABLED if self.scanning else tk.NORMAL)
             self.rescan_btn.pack()
+            self._place_buttons()
             if self._from_history:
-                self.back_btn.pack(side=tk.LEFT, padx=(0, int(8 * s)), before=self.title_label)
+                self.head.put(self.back_btn, EDGE_PAD, 6)
+                self.title_label.move(int(EDGE_PAD * s) + self.back_btn.winfo_reqwidth() + int(8 * s),
+                                      int(HEAD / 2 * s))
             self._show_note()
             self._show_title()
             return
@@ -699,21 +726,25 @@ class ExtrasPanel:
             panel.header_buttons(self.header_slot)
         else:  # ein leerer Rahmen behielte sonst die Breite der vorigen Knöpfe
             self.header_slot.config(width=1)
+        self._place_buttons()
         self.title_label.config(text=name)
         self._show_note()
 
+    def _place_buttons(self) -> None:
+        self.header_slot.update_idletasks()  # Breite der neuen Knöpfe
+        self.head.put(self.header_slot, 10 + 6 + self.close_btn.winfo_reqwidth() / self.s, 6, right=True)
+
     def _show_note(self) -> None:
-        """Text neben dem Titel: Winrate des Decks bzw. der Hinweis der offenen Ansicht."""
-        note = self.deck_note if self._shown is None else getattr(self._shown, "note", None) or ""
-        self.note_label.config(textvariable=note, text="", fg=MUTED)
+        """Text neben dem Titel: der Hinweis der offenen Ansicht (die Winrate des Decks steht bei den Kartenzahlen)."""
+        self.note_label.move(self.title_label.right() + int(8 * self.s), int((HEAD / 2 + 1) * self.s))
+        self.note_label.config(textvariable=getattr(self._shown, "note", None), text="", fg=artwork.SOFT)
 
     def _show_title(self) -> None:
-        """Deckname als Titel der Deck-Ansicht, gekürzt auf den Platz neben Winrate und Knöpfen."""
+        """Deckname als Titel der Deck-Ansicht, gekürzt auf den Platz neben den Knöpfen."""
         if self._shown is not None:
             return
         title_font = tkfont.Font(root=self.win, font=self.title_label.cget("font"))
-        note = tkfont.Font(root=self.win, font=self.font_small).measure(self.deck_note.get())
-        room = (self._width - self.rail.closed_width - int((EDGE_PAD + 30 + 60) * self.s) - note
+        room = (self._width - self.rail.closed_width - int((EDGE_PAD + 30 + 30) * self.s)
                 - self.rescan_btn.winfo_reqwidth() - (int(42 * self.s) if self._from_history else 0))
         self.title_label.config(text=self._fit(self._deck_name or "Deck", title_font, room))
 
@@ -939,6 +970,8 @@ class ExtrasPanel:
         self.deck_note.set(text)
         self._winrate_text = details
         self._show_title()
+        if self.status_label.cget("fg") == MUTED:
+            self._show_counts()
 
     def _import_code(self, code: str) -> None:
         if self.on_import_code is not None:
@@ -954,7 +987,9 @@ class ExtrasPanel:
         if self.scanning:
             return
         self._from_history = False
-        self.back_btn.pack_forget()
+        self.back_btn.place_forget()
+        if self._shown is None:
+            self._show_header(None)
         self.set_status(f"Lade „{entry.name}“ aus dem Verlauf …", INFO)
         threading.Thread(target=self._history_worker, args=(entry,), daemon=True).start()
 
@@ -1142,9 +1177,19 @@ class ExtrasPanel:
         with self.stats_db.one_connection() if self.stats_db is not None else nullcontext():
             cards = [self._wall_card(entry) for entry in entries]
             self._show_deck_winrate()
+            self._covers = self._deck_covers()
+        self._show_art()
         self.wall.set_cards(cards, deal=deal)
         self._show_strip(slide=False)
         self._show_summary()
+
+    def _deck_covers(self) -> tuple:
+        """Passcodes der Titelkarten (wie im Verlauf)."""
+        from history_panel import covers
+        known = [e for zone in ("Main", "Extra") for e in self.analysis.entries(zone) if not e.key.startswith("?")]
+        infos = {e.key: self.analysis.info(e) for e in known}
+        archetypes = deck_archetypes((infos[e.key], e.copies) for e in known)
+        return tuple(covers(Counter({e.key: e.copies for e in known}), ",".join(archetypes), infos))
 
     def _wall_card(self, entry: DeckEntry) -> WallCard:
         if entry.zone == "Extra":
@@ -1176,7 +1221,9 @@ class ExtrasPanel:
 
     def _counts_text(self) -> str:
         analysis = self.analysis
-        text = f"{analysis.main_size} Karten im Main Deck, {analysis.sizes.get('Extra', 0)} im Extra Deck"
+        text = f"{analysis.main_size} Karten, {analysis.sizes.get('Extra', 0)} im Extra Deck"
+        if self.deck_note.get():
+            text += f", {self.deck_note.get()}"
         unknown = analysis.starter_copies()[1]
         if unknown:
             text += f", {unknown} ohne Einstufung"
@@ -1268,7 +1315,8 @@ class ExtrasPanel:
             self._update_change_warning()
             self._show_guide_result()
             self._show_history_result()
-            self.wall.poll()
+            if self.wall.poll():
+                (self.deck_banner if self._shown is None else self.head).reload()
             clear_changed("extras-poll")
         except Exception:  # sonst schriebe ein Dauerfehler 20× je Sekunde einen Traceback ins Log
             dlog_changed("extras-poll", "[DECK-FENSTER] Fehler im Takt:\n" + traceback.format_exc())

@@ -443,14 +443,17 @@ class CardWall(tk.Frame):
         self.download = threading.Thread(target=_download, args=(missing, self.folder, self._downloaded), daemon=True)
         self.download.start()
 
-    def poll(self) -> None:
-        if self._downloaded.is_set():
+    def poll(self) -> bool:
+        """Fertige Bilder übernehmen. Returns: Sind gerade fehlende Bilder aus dem Internet dazugekommen?"""
+        loaded = self._downloaded.is_set()
+        if loaded:
             self._downloaded.clear()
             self._loading = False
             self._load_missing()
             self._start_pictures()
         if self._art_job is None:
             self._drain_art()
+        return loaded
 
     def _drain_art(self):
         self._art_job = None
@@ -549,6 +552,7 @@ class Kpi(tk.Canvas):
         self.value, self.copies = 0.0, 0
         self.on = False
         self._shown, self._glow = 0.0, 0.0
+        self._background = BG
         self._count = self._fade = None
         self.bind("<Button-1>", lambda e: self.command())
         self.bind("<Enter>", lambda e: self._fade_to(1.0))
@@ -558,6 +562,11 @@ class Kpi(tk.Canvas):
     @property
     def text(self) -> str:
         return percent(self.value)
+
+    def set_background(self, color: str) -> None:
+        """Farbe hinter den runden Ecken."""
+        self._background = color
+        self._draw()
 
     def set(self, value: float, copies: int) -> None:
         self.value, self.copies = value, copies
@@ -591,7 +600,8 @@ class Kpi(tk.Canvas):
         s, pad = self.s, int(8 * self.s)
         fill = HIGHLIGHT if self.on else motion.mix(BG, PANEL, round(self._glow * 4) / 4)
         border = TEXT if self.on else motion.mix(TRACK, EDGE, round(self._glow * 4) / 4)
-        self._image = shared_body(self, self.w, self.h, RADIUS_BIG, fill, border, BG)
+        self.config(bg=self._background)
+        self._image = shared_body(self, self.w, self.h, RADIUS_BIG, fill, border, self._background)
         self.create_image(0, 0, image=self._image, anchor="nw")
         base = int(31 * s)
         number = self.create_text(pad, base, text=percent(self._shown), fill=self.color, anchor="sw",

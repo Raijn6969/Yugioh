@@ -87,6 +87,11 @@ class Segment(tk.Canvas):
         self.bind("<Leave>", lambda e: self._set_hover(None))
         self.set_options(options)
 
+    def set_background(self, color: str) -> None:
+        """Farbe hinter den runden Ecken."""
+        self.config(bg=color)
+        self._draw()
+
     def set_options(self, options: Sequence[Tuple[object, str]]) -> None:
         """Beschriftungen neu setzen (z. B. mit Anzahl); die Auswahl bleibt."""
         self.labels = dict(options)
@@ -259,13 +264,13 @@ class Rail(tk.Canvas):
         self.current: Optional[str] = None
         self._mark: Optional[List[float]] = None  # Ober- und Unterkante der Marke
         self._hover: Optional[str] = None
-        self._tween = self._width_tween = None
+        self._tween = self._width_tween = self._accent_tween = None
         self._open_job = None
         self._height = 0
         self._target = 0.0
         self._open = 0.0  # 0 = nur Symbole, 1 = ganz aufgeklappt
         self._images: Dict[str, object] = {}  # Tk-Bilder festhalten, sonst räumt Python sie weg
-        self._active_fill = motion.mix(PANEL, HIGHLIGHT, 0.55)
+        self._active_fill, self._accent = motion.mix(PANEL, HIGHLIGHT, 0.55), TEXT
         self._hover_fill = motion.mix(RAIL, PANEL, 0.55)
         self._hover_fg = motion.mix(MUTED, TEXT, 0.65)
         self._idle_icon = motion.mix(RAIL, MUTED, 0.85)
@@ -288,6 +293,21 @@ class Rail(tk.Canvas):
         self.bind("<Motion>", lambda e: self._set_hover(self._at(e.y)))
         self.bind("<Enter>", self._on_enter)
         self.bind("<Leave>", self._on_leave)
+
+    def set_accent(self, colors: Tuple[str, str]) -> None:
+        """Marke in der Farbe des Decks: (hell für den Strich, dunkel für die Fläche); blendet über."""
+        if colors == (self._accent, self._active_fill):
+            return
+        start = self._accent, self._active_fill
+        if self._accent_tween is not None:
+            self._accent_tween.cancel()
+
+        def step(q: float) -> None:
+            q = round(q * 8) / 8  # jede Zwischenfarbe ist ein Bild
+            self._accent, self._active_fill = (motion.mix(a, b, q) for a, b in zip(start, colors))
+            self._draw_mark()
+            self._place_names()
+        self._accent_tween = motion.tween(self, motion.SLOW, step)
 
     def select(self, name: Optional[str]) -> None:
         if name == self.current:
@@ -461,12 +481,12 @@ class Rail(tk.Canvas):
         side = int(6 * s)
         top, bottom = self._mark
         height = max(4, round(bottom - top))
-        self._images["mark"] = shared_body(self, self._pill_width(), height, RADIUS_BIG, self._active_fill, TRACK, RAIL)
+        self._images["mark"] = shared_body(self, self._pill_width(), height, RADIUS_BIG, self._active_fill, self._active_fill, RAIL)
         self.itemconfigure("mark", image=self._images["mark"], state=tk.NORMAL)
         self.coords("mark", side, round(top))
         bar_w = max(3, round(3 * s))
         bar_h = min(int(18 * s), max(4, height - int(12 * s)))
-        self._images["mark_bar"] = shared_body(self, bar_w, bar_h, 2, TEXT, TEXT, self._active_fill)
+        self._images["mark_bar"] = shared_body(self, bar_w, bar_h, 2, self._accent, self._accent, self._active_fill)
         self.itemconfigure("mark_bar", image=self._images["mark_bar"], state=tk.NORMAL)
         self.coords("mark_bar", side + 1, round((top + bottom - bar_h) / 2))
 
