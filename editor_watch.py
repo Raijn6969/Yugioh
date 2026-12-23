@@ -16,6 +16,7 @@ import time
 from typing import Callable, List, Optional, Tuple
 
 import mss
+import numpy as np
 from PIL import Image
 
 import md_layout
@@ -30,6 +31,33 @@ CACHE_SIZE = 12
 NEGATIVE_CONFIRM = 2
 OCR_FAILURES = 3        # so viele gescheiterte Lesungen in Folge bis "nicht prüfbar" (ein Hänger ändert nichts)
 GRACE_AFTER_FOCUS = 1.5  # nach dem Zurückwechseln nicht prüfen: das Spiel zeichnet neu (schwarz/halb) → Flackern
+
+
+# Duell-Menü (Ranked usw.): Fläche mit dem gewählten Deck, darunter der grüne Duell-Knopf mit leuchtender Oberkante.
+# Maße in 1920×1080: Breite der Kante, Fläche relativ zu ihrem linken Ende (x1, y1, x2, y2)
+TILE_EDGE = 422
+DECK_TILE = (-24, -228, 436, -32)
+TILE_CONTRAST = 6       # so viel heller als die Umgebung ist die durchscheinende Fläche mindestens (0–255)
+
+
+def deck_tile(pixels: np.ndarray, scale: float) -> Optional[Tuple[int, int, int, int]]:
+    """Fläche des gewählten Decks im Duell-Menü (x1, y1, x2, y2 im Bild), None = anderer Bildschirm. pixels: RGB."""
+    r, g, b = pixels[..., 0], pixels[..., 1], pixels[..., 2]
+    edge = (g > 190) & (b < 60) & (r > 130) & (r < 235)
+    for y in np.flatnonzero(edge.sum(1) > .9 * TILE_EDGE * scale):
+        xs = np.flatnonzero(edge[y])
+        if xs[-1] - xs[0] > 1.1 * TILE_EDGE * scale:
+            continue
+        x1, y1, x2, y2 = (round(start + v * scale) for start, v in zip((xs[0], y, xs[0], y), DECK_TILE))
+        near = max(3, round(5 * scale))  # so weit neben dem Rand wird verglichen
+        if min(x1, y1) < near or x2 + near >= pixels.shape[1]:
+            continue
+        gray = pixels[y1 - near:y2, x1 - near:x2 + near + 1].mean(2)
+        side, top = gray[4 * near:-4 * near], gray[:, 6 * near:-6 * near]  # ohne die runden Ecken
+        steps = side[:, 2 * near] - side[:, 0], side[:, -1 - 2 * near] - side[:, -1], top[2 * near] - top[0]
+        if all(np.median(step) >= TILE_CONTRAST for step in steps):
+            return x1, y1, x2, y2
+    return None
 
 
 def header_signature(image: Image.Image) -> bytes:
@@ -106,6 +134,8 @@ class EditorWatcher:
         self.tesseract_cmd = tesseract_cmd
         self.md_front = False   # Master Duel ist das Fenster vorne
         self.paused = False     # z.B. Mouseover-Fenster des Deck-Fensters offen (kann über der Überschrift liegen)
+        self.find_tile = False  # auch nach dem gewählten Deck im Duell-Menü suchen (für editor_hint)
+        self.tile: Optional[Tuple[int, int, int, int]] = None  # … dort liegt es auf dem Bildschirm
         self.detector: Optional[EditorDetector] = None
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -143,6 +173,7 @@ class EditorWatcher:
             while not self._stop.wait(CHECK_INTERVAL):
                 try:
                     if not self._should_check(time.monotonic()):
+                        self.tile = None
                         continue
                     frame = md_layout.md_frame()
                     state["frame"] = frame
@@ -151,5 +182,12 @@ class EditorWatcher:
                         shot = sct.grab(frame.region(*md_layout.MAIN_HEADER_REGION))
                         image = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
                     self.detector.update(image)
+                    self.tile = self._look_for_tile(sct, frame) if self.find_tile and image is not None else None
                 except Exception:  # Fenster gerade zu o.Ä. → beim nächsten Mal
-                    continue
+                    self.tile = None
+
+    @staticmethod
+    def _look_for_tile(sct, frame: md_layout.Frame) -> Optional[Tuple[int, int, int, int]]:
+        shot = np.asarray(sct.grab(frame.region(0, 0, md_layout.REF_W, md_layout.REF_H)))
+        box = deck_tile(shot[..., 2::-1], frame.scale_x)
+        return box and (box[0] + frame.left, box[1] + frame.top, box[2] + frame.left, box[3] + frame.top)

@@ -48,6 +48,8 @@ Stand: 23.12.2026
 - Zahlen müssen sich selbst erklären; „was bedeuten die Zahlen?“ darf keine Frage sein.
 - Balken müssen genau zu den Prozenten passen.
 - Hinweise sind dezent, ohne Klickpflicht, und verschwinden wieder. Nur Warnungen und Fehler bleiben stehen.
+- Muss der Nutzer im Spiel etwas tun, steht der Hinweis genau dort, wo er gerade hinsieht (z. B. direkt über dem gewählten
+  Deck im Duell-Menü, wie bei untapped.gg), bis es erledigt ist. Er verdeckt nichts und lässt Klicks durch.
 
 ### Bewegung
 - Kleine, weiche Animationen beim Bedienen; Reaktion schon beim Drücken. Abschaltbar, ab Werk an.
@@ -108,6 +110,7 @@ Stand: 23.12.2026
   „viel zu langsam“, mindestens 200 % schneller. Die ganze App soll auf 144 Hz laufen.
   Danach: Glanz „okay, aber etwas zu grell“, auf 60 % gedämpft. Dann „noch etwas
   reaktiver“: folgt der Maus ohne Verzögerung, Farben wechseln schneller.
+  Wunsch: Hinweis über dem Deck im Duell-Menü, bis der Deck-Editor einmal offen war (Vorbild untapped.gg).
 
 ## Offen
 

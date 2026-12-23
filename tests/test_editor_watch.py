@@ -3,6 +3,7 @@
 import unittest
 from unittest import mock
 
+import numpy as np
 from PIL import Image, ImageDraw
 
 import editor_watch
@@ -105,6 +106,38 @@ class EditorDetectorTest(unittest.TestCase):
             self.assertTrue(self.tick(header("Neu", shade=200), seconds=2))   # zweite
             self.assertIsNone(self.tick(header("Neu", shade=200), seconds=2))  # dritte: nicht prüfbar
         self.assertIn("Tesseract fehlt", log.call_args.args[1])
+
+
+def duel_menu(scale=1.0, edge=(205, 253, 4), tile=31):
+    """Rechter Teil des Duell-Menüs: durchscheinende Deck-Fläche, darunter der Knopf mit leuchtender Kante."""
+    image = Image.new("RGB", (700, 500), (8, 3, 16))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((100, 100, 559, 295), 14, fill=(8 + tile, 3 + tile, 16 + tile))
+    draw.rectangle((115, 328, 560, 420), fill=(139, 147, 4))
+    draw.rectangle((124, 328, 545, 329), fill=edge)
+    return np.asarray(image.resize((round(700 * scale), round(500 * scale)), Image.BILINEAR))
+
+
+class DeckTileTest(unittest.TestCase):
+    def test_found_at_every_window_size(self):
+        for scale in (1600 / 1920, 1.0, 2560 / 1920):
+            box = editor_watch.deck_tile(duel_menu(scale), scale)
+            for value, expected in zip(box, (100, 100, 560, 296)):
+                self.assertAlmostEqual(value, expected * scale, delta=2)
+
+    def test_position_on_the_screen_in_window_mode(self):
+        scale = 1600 / 1920
+        shot = np.zeros((900, 1600, 4), "uint8")
+        shot[300:300 + round(500 * scale), 900:900 + round(700 * scale), :3] = duel_menu(scale)[..., ::-1]  # BGRA
+        frame = editor_watch.md_layout.Frame(160, 90, 1600, 900)
+        x1, y1, x2, _ = editor_watch.EditorWatcher._look_for_tile(mock.Mock(grab=lambda region: shot), frame)
+        for value, expected in ((x1, 160 + 900 + 83), (y1, 90 + 300 + 83), (x2, 160 + 900 + 467)):
+            self.assertAlmostEqual(value, expected, delta=2)
+
+    def test_other_screens_do_not_count(self):
+        self.assertIsNone(editor_watch.deck_tile(duel_menu(edge=(139, 147, 4)), 1.0))  # abgedunkelt: Gegnersuche
+        self.assertIsNone(editor_watch.deck_tile(duel_menu(tile=0), 1.0))              # Knopf ohne Deck darüber
+        self.assertIsNone(editor_watch.deck_tile(np.full((500, 700, 3), (205, 253, 4), "uint8"), 1.0))
 
 
 class GraceAfterFocusTest(unittest.TestCase):

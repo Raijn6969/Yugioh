@@ -45,6 +45,7 @@ from app_icon import create_icon_image
 from dark_dialog import ask_choice, show_message, show_toast
 from dark_menu import DarkMenu
 from debug_log import append, clear_changed, dlog, dlog_changed, start_run
+from editor_hint import EditorHint
 from editor_watch import EditorWatcher
 from hang_watch import HangWatch
 from window_style import BAD, BG, GOOD, INFO, SIZE_TEXT, TEXT, WARN, apply_frame, font, no_activate
@@ -174,6 +175,7 @@ class MasterDuelImporter:
         self._report_running = False  # Fehlerbericht wird gerade erstellt
         # Ist der Deck-Editor zu sehen? (Hintergrund-Thread, prüft nur, solange Master Duel vorne ist)
         self.editor_watch = EditorWatcher(TESSERACT_CMD)
+        self.editor_hint = EditorHint(self.root)
         # Hänger-Wächter: schreibt ins Log, wo der Haupt-Thread hängt (Herzschlag in _check_window_focus)
         self.hang_watch = HangWatch(lambda text: append(LOG_FILE, text))
         # Winrate-Tracker: erfasst Duelle am Ergebnis-Bildschirm von Master Duel (Speicher-Modus, nur lesend)
@@ -590,8 +592,9 @@ class MasterDuelImporter:
                 if md_active and fg_pid != self._md_front_pid:  # auch bei Texterkennung merken
                     self._no_duel_until = time.monotonic() + self._no_duel_for(fg_pid)
                     self._md_front_pid = fg_pid
-                if md_active and self._use_memory():
-                    self._preload_memory()
+                waiting = md_active and self._use_memory() and self._preload_memory()
+                self.editor_watch.find_tile = waiting
+                self.editor_hint.show(self.editor_watch.tile if waiting else None)
                 # Beim Start (Autostart) ist oft das eigene Fenster vorne und bliebe es bis zum nächsten Klick:
                 # "eigenes Fenster vorne" zählt erst, nachdem einmal ein anderes Fenster vorne war
                 self._seen_other_fg = self._seen_other_fg or fg_pid != my_pid
@@ -726,17 +729,18 @@ class MasterDuelImporter:
         return time.monotonic() < self._no_duel_until or (
             self.editor_watch.visible is True and not self.editor_watch.paused)
 
-    def _preload_memory(self):
+    def _preload_memory(self) -> bool:
         """
         Speicher-Modus schon vorbereiten, sobald Master Duel läuft (Hintergrund-Thread, nur lesend).
         Der Import muss dann nicht erst warten; die Verbindung gilt, solange das Spiel läuft.
         Könnte gerade ein Duell laufen (Importer erst später gestartet), wartet das bis zum Deck-Editor.
+        Returns: wartet es gerade darauf?
         """
         if md_memory.is_ready():
             self._hide_memory_alert()  # Verbindung steht wieder
-            return
+            return False
         if self._memory_thread is not None and self._memory_thread.is_alive():
-            return
+            return False
         pid = md_memory.master_duel_pid()
         if pid != self._memory_pid:  # Master Duel (neu) gestartet: wieder von vorn versuchen
             self._memory_pid, self._memory_preload_at = pid, float("-inf")
@@ -745,7 +749,7 @@ class MasterDuelImporter:
             if self._memory_structure_pid != pid:
                 self._memory_structure_pid = pid
                 self._warn_memory_changed(missing)
-            return
+            return False
         failures = md_memory.preload_failures()
         if not self._memory_warned and failures >= MEMORY_WARN_AFTER:
             self._memory_warned = True
@@ -753,14 +757,15 @@ class MasterDuelImporter:
         # nach jedem Fehlversuch doppelt so lange warten (30 s, 60 s, … höchstens MEMORY_RETRY_MAX)
         if time.monotonic() - self._memory_preload_at < min(MEMORY_RETRY * 2 ** max(0, failures - 1),
                                                            MEMORY_RETRY_MAX):
-            return
+            return False
         if not self._duel_ruled_out():
             dlog_changed("memory-wait", "[SPEICHER] Vielleicht läuft ein Duell: Verbindung erst im Deck-Editor.")
-            return
+            return True
         clear_changed("memory-wait")
         self._memory_preload_at = time.monotonic()
         self._memory_thread = threading.Thread(target=md_memory.preload, daemon=True)
         self._memory_thread.start()
+        return False
 
     def _warn_memory_unavailable(self, status: bool = True):
         """Der Speicher-Modus verbindet sich seit Minuten nicht (meist ein Master-Duel-Update): Der Import weicht

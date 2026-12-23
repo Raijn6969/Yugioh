@@ -90,7 +90,8 @@ and remembers where they are (`md_memory_layout.json`), so no update is needed.
 
 If you start the importer while Master Duel has already been running for a while, a duel
 might be in progress. "Read memory" then connects only once the deck editor is on screen;
-duels are recorded from that moment on.
+duels are recorded from that moment on. Until then a short note above the selected deck in
+the duel menu asks you to open the editor once.
 
 Only one importer can run at a time. A short note "MD-Importer <version> läuft jetzt."
 appears above the taskbar for 5 seconds once per Master Duel start: right away if the

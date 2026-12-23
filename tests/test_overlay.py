@@ -16,6 +16,8 @@ try:
 except Exception:
     HAS_TK = False
 
+import win32gui
+
 import Overlay
 import update_flow
 from dark_scrollbar import DarkScrollbar
@@ -1051,10 +1053,10 @@ class DarkDialogTest(unittest.TestCase):
                 mock.patch.object(Overlay.md_memory, "master_duel_pid", return_value=4711), \
                 mock.patch.object(Overlay.md_memory, "preload") as preload:
             app = Overlay.MasterDuelImporter(tk.Toplevel(self.root))
-            app._preload_memory()  # vielleicht läuft ein Duell: Speicher in Ruhe lassen
+            self.assertTrue(app._preload_memory())  # vielleicht läuft ein Duell: Speicher in Ruhe lassen
             self.assertIsNone(app._memory_thread)
             app._no_duel_until = float("inf")
-            app._preload_memory()
+            self.assertFalse(app._preload_memory())
             app._memory_thread.join(2)
             app._preload_memory()  # kurz danach: kein zweiter Versuch (erst nach MEMORY_RETRY)
             app.close()
@@ -1691,6 +1693,30 @@ class MemoryRetryBackoffTest(unittest.TestCase):
                               _memory_pid=100, _duel_ruled_out=lambda: True)
         self.assertEqual(list(self.attempts(9, pid=200, app=app)), [0, 700])  # sofort, trotz 9 Fehlversuchen
         self.reset.assert_called_once_with()
+
+
+class EditorHintTest(unittest.TestCase):
+    def test_stands_right_above_the_deck_and_lets_clicks_through(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        hint = Overlay.EditorHint(root)
+        with mock.patch.object(Overlay.motion, "enabled", return_value=False):
+            hint.show((1000, 600, 1460, 796))
+            root.update()
+            win = hint.win
+            self.assertEqual((win.winfo_x(), win.winfo_width()), (1000, 460))
+            self.assertTrue(585 <= win.winfo_y() + win.winfo_height() < 600)
+            style = win32gui.GetWindowLong(int(win.wm_frame(), 16), -20)
+            self.assertTrue(style & Overlay.win_api.WS_EX_TRANSPARENT and style & Overlay.win_api.WS_EX_NOACTIVATE)
+            hint.show((1001, 599, 1461, 795))
+            self.assertIs(hint.win, win)      # kleine Schwankung: kein Flackern
+            hint.show((1000, 600, 1383, 763))  # 1600×900: nie schmaler als der Text
+            root.update()
+            self.assertGreaterEqual(hint.win.winfo_width(), hint.win.winfo_reqwidth())
+            hint.show(None)
+        self.assertIsNone(hint.win)
+        self.assertFalse(win.winfo_exists())
 
 
 class NoDuelTest(unittest.TestCase):
