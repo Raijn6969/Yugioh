@@ -171,7 +171,7 @@ class ResultStrip(tk.Canvas):
     """Die letzten Ergebnisse als schräge Bildstreifen des eigenen Decks, links das älteste: Siege oben und farbig,
     Niederlagen tiefer, grau und mit roter Kante. Klick meldet das Match."""
 
-    HEIGHT, TOP, SIZE, LEAN, DROP = 104, 24, 52, 10, 14
+    HEIGHT, TOP, SIZE, LEAN, DROP = 107, 24, 52, 10, 14
 
     def __init__(self, master: tk.Misc, scale: float, command: Callable[[MatchEntry], None],
                  covers: Callable[[MatchEntry], Sequence[str]], folder: str):

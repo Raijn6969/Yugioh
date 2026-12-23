@@ -10,6 +10,7 @@ import colorsys
 import os
 import queue
 import threading
+import time
 import tkinter as tk
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
@@ -223,10 +224,15 @@ class Painter:
         self._start = None
 
     def want(self, key: tuple, codes: Sequence[str], make: Callable[[], object],
-             deliver: Callable[[object], None]) -> None:
+             deliver: Callable[[object], None], later: bool = False) -> None:
+        """later: nicht dringend (außerhalb des Fensters) – auch ein fertiges Bild kommt erst nach und nach."""
         key = (self.folder, *key)
         if key in _done:
-            deliver(_done[key])
+            if later:
+                self._out.put((deliver, _done[key]))
+                self._listen()
+            else:
+                deliver(_done[key])
             return
         self._jobs.put((key, codes, make, deliver))
         if self._start is None:  # alles, was gleich noch kommt, erledigt derselbe Thread
@@ -237,18 +243,22 @@ class Painter:
         self._running += 1
         threading.Thread(target=_work, args=(self._jobs, self._out, self.folder, self.loads), daemon=True,
                          name="artwork").start()
+        self._listen()
+
+    def _listen(self) -> None:
         if self._job is None:
             self._job = self.widget.after(self.POLL_MS, self._poll)
 
     def _poll(self) -> None:
         self._job = None
-        while not self._out.empty():
+        until = time.perf_counter() + .006  # viele fertige Bilder auf mehrere Takte verteilen
+        while not self._out.empty() and time.perf_counter() < until:
             item = self._out.get()
             if item is None:
                 self._running -= 1
             else:
                 item[0](item[1])
-        if self._running:
+        if self._running or not self._out.empty():
             self._job = self.widget.after(self.POLL_MS, self._poll)
 
     def close(self) -> None:

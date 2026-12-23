@@ -33,6 +33,7 @@ from window_style import (BG, MUTED, RADIUS, RAIL, SIZE_SMALL, SIZE_TEXT, SIZE_T
 HINT = "Deck, Archetyp oder Karte suchen"
 SEARCH, DELETE = "\uE721", "\uE74D"
 ROW, ROW_OPEN = 72, 114  # Zeilenhöhe, gewählt
+VISIBLE = 10            # so viele Zeilen sind nach dem Öffnen höchstens zu sehen
 BAND, STRIP = 300, 112  # Kartenbilder rechts in der Zeile: Breite, Streifen
 HEAD_FROM, HEAD_TO = 43, 90  # die Suche liegt im unteren Teil des Kopfbildes
 COPIED_MS = 1600        # so lange steht "Kopiert ✓" auf dem Knopf
@@ -111,6 +112,7 @@ class DeckRow(tk.Canvas):
         self._shown_glow = None
         self._ground = self._band = self._glow_tween = self._open_tween = None
         self.buttons: List[tk.Widget] = []
+        self._rate_items: List[tuple] = []
         self.bind("<Configure>", self._on_configure)
         self.bind("<Button-1>", lambda e: command())
         self.bind("<Enter>", lambda e: self._set_hover(True))
@@ -121,7 +123,8 @@ class DeckRow(tk.Canvas):
         if self.winfo_exists():
             self.full, self.calm, self.colors = result
             self._shown_glow = None
-            self.draw()
+            if self._width:  # sonst zeichnet gleich _on_configure
+                self.draw()
 
     # ── Zustand ──
     def _set_hover(self, on: bool) -> None:
@@ -148,7 +151,7 @@ class DeckRow(tk.Canvas):
             for button in self.buttons:
                 button.destroy()
             self.buttons = []
-        if on:
+        if on and self._width:
             self.draw()
 
         def step(q: float) -> None:
@@ -175,7 +178,10 @@ class DeckRow(tk.Canvas):
 
     def _paint_band(self) -> None:
         glow = round(self._glow * 5) / 5
-        if self.full is None or glow == self._shown_glow or not self.find_withtag("band"):
+        if self.full is None or not self._width:
+            return
+        if glow == self._shown_glow:  # das Bild steht schon (jedes neue kostet 2 ms)
+            self.itemconfigure("band", image=self._band)
             return
         self._shown_glow = glow
         picture = self.full if glow == 1 else self.calm if glow == 0 else Image.blend(self.calm, self.full, glow)
@@ -204,7 +210,6 @@ class DeckRow(tk.Canvas):
             self._ground = ImageTk.PhotoImage(ground, master=self)
             self.create_image(0, 0, image=self._ground, anchor="nw")
         self.create_image(width, 0, anchor="ne", tags="band")
-        self._shown_glow = None
         self._paint_band()
         if self.selected:
             self.create_rectangle(0, 0, max(3, int(4 * s)), height, fill=self.colors[0], width=0)
@@ -365,22 +370,22 @@ class HistoryPanel:
         if len(self.entries) > SHOWN:
             tk.Label(self.inner, text=f"+ {len(self.entries) - SHOWN} weitere – Suche nutzen", fg=MUTED, bg=BG,
                      font=self.font_small).pack(pady=int(8 * self.s))
-        for entry_id, row in self._rows_by_id.items():
-            self._want_picture(row, tuple(self._covers[entry_id]))
+        for i, (entry_id, row) in enumerate(self._rows_by_id.items()):
+            self._want_picture(row, tuple(self._covers[entry_id]), later=i >= VISIBLE)
         self._paint_all(animate=False)
         if scroll:  # erst nach dem Layout (der Scrollbereich kennt die Zeilen dann)
             self.win.after(20, lambda: None if self.closed else self.canvas.yview_moveto(scroll))
         else:
             self.canvas.yview_moveto(0)
 
-    def _want_picture(self, row: DeckRow, codes: tuple) -> None:
+    def _want_picture(self, row: DeckRow, codes: tuple, later: bool) -> None:
         size, strip, folder = (int(BAND * self.s), int(ROW_OPEN * self.s)), int(STRIP * self.s), self.folder
         lean = 24 * self.s * ROW_OPEN / ROW  # so schräg wie im Kopf, obwohl das Bild höher ist
 
         def make() -> tuple:
             full = artwork.strips(codes, size, strip, lean, (0, .48), folder)
             return full, artwork.calm(full), artwork.deck_color(codes, folder)
-        self.painter.want(("row", codes, size), codes, make, row.set_picture)
+        self.painter.want(("row", codes, size), codes, make, row.set_picture, later)
 
     def _add_row(self, entry: HistoryEntry, stats) -> DeckRow:
         matches = stats.matches if stats is not None else 0
