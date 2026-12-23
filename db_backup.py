@@ -10,6 +10,7 @@ import datetime
 import os
 import sqlite3
 from typing import List, Optional
+from urllib.request import pathname2url
 
 from debug_log import dlog
 
@@ -59,11 +60,14 @@ def copy_database(db_path: str, target: str) -> bool:
     partial = target + ".tmp"
     try:
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        source = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+        uri = f"file:{pathname2url(os.path.abspath(db_path))}?mode=ro"  # sonst schneidet z.B. "#" den Pfad ab
+        source = sqlite3.connect(uri, uri=True, timeout=10)
         try:
             copy = sqlite3.connect(partial)
             try:
                 source.backup(copy)
+                if not copy.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]:
+                    raise sqlite3.DatabaseError("die Kopie enthält keine Tabellen")
             finally:
                 copy.close()
         finally:
