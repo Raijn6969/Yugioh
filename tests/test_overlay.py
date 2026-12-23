@@ -169,6 +169,101 @@ class OverlayTest(unittest.TestCase):
             self.pump(root, 0.15)
             self.assertEqual((ask.call_count, show.call_count), (3, 3))  # nicht mehr vorne: alle kommen
 
+    @staticmethod
+    def rescue(root):
+        """Meldung nach 2 s schließen: ein Fehlschlag soll rot werden, nicht hängen. Returns: war es nötig?"""
+        rescued = []
+
+        def close():
+            if root.grab_current() is not None:
+                rescued.append(True)
+                root.grab_current().destroy()
+        root.after(2000, close)
+        return rescued
+
+    def test_open_message_does_not_stop_the_queue_and_the_tray_menu_gets_the_clicks(self):
+        import dark_dialog
+        self.write_config(json.dumps({"IS_CALIBRATED": True, "READ_METHOD": "ocr"}))
+        root, app = self.open_app()
+        app._md_in_front = lambda: False
+        dialogs, seen = [], []
+
+        def message():
+            real = dark_dialog._show
+            with mock.patch.object(dark_dialog, "_show",
+                                   lambda master, win, wait: dialogs.append(win) or real(master, win, wait)):
+                dark_dialog.show_message(root, "Deck exportiert", "fertig")
+
+        def check():
+            dialog = dialogs[0]
+            seen.append(app._dialog_blocked())                # ungefragte Fenster warten
+            app.tray = mock.Mock()
+            app.tray._menu.window = tk.Toplevel(root)
+            app._show_tray_menu(10, 10)
+            seen.append(root.grab_current() is None)          # Menü bekommt die Klicks
+            app.tray._menu.window.destroy()
+            seen.append(root.grab_current() is dialog)        # danach wieder modal
+            seen.append(len(root.tk.splitlist(root.tk.call("after", "info"))))
+            app.tray = None
+            dialog.destroy()
+
+        rescued = self.rescue(root)
+        app._run_on_ui(message)
+        app._run_on_ui(check)
+        self.pump(root, 0.6)
+        self.assertEqual(rescued, [])
+        self.assertEqual(seen[:3], [True, True, True])
+        self.assertEqual(len([i for i in root.tk.splitlist(root.tk.call("after", "info"))
+                              if "_process_ui_queue" in str(root.tk.call("after", "info", i))]), 1)
+
+    def test_quitting_while_a_message_is_open_closes_cleanly(self):
+        import dark_dialog
+        self.write_config(json.dumps({"IS_CALIBRATED": True, "READ_METHOD": "ocr"}))
+        root, app = self.open_app()
+        errors = []
+        root.report_callback_exception = lambda *info: errors.append(info)
+        rescued = self.rescue(root)
+        app._run_on_ui(dark_dialog.show_message, root, "Deck exportiert", "fertig")
+        app._run_on_ui(app.close)
+        end = time.time() + 3
+        while time.time() < end:
+            try:
+                root.update()
+            except tk.TclError:
+                break
+            time.sleep(0.01)
+        self.assertEqual(rescued, [])  # beendet, obwohl die Meldung noch offen war
+        self.assertTrue(app._closing)
+        self.apps.remove(app)
+        self.assertEqual((errors, app._after_ids), ([], {}))
+
+    def test_replay_notification_names_no_opponent(self):
+        from types import SimpleNamespace
+        self.write_config(json.dumps({"IS_CALIBRATED": True, "READ_METHOD": "ocr"}))
+        _, app = self.open_app()
+        app.tray = mock.Mock()
+        app._on_replay_saved(SimpleNamespace(names=["Ich", "Kaiba"], my_id=0), 12)
+        text = app.tray.notify.call_args.args[0]
+        app.tray = None
+        self.assertIn("Replay aufgenommen (12 Schritte)", text)
+        self.assertNotIn("Kaiba", text)
+
+    def test_no_import_or_export_while_an_update_runs(self):
+        self.write_config(json.dumps({"IS_CALIBRATED": True, "READ_METHOD": "ocr"}))
+        _, app = self.open_app()
+        app.updates.running = True
+        self.clipboard[0] = "alt"
+        with mock.patch.object(Overlay.threading, "Thread") as thread:
+            app.start_import_thread()
+            app.start_side_swap(["1"], "gegen Going Second")
+            app._import_from_history("neu")
+            app.start_export_thread()
+        thread.assert_not_called()
+        self.assertFalse(app.is_running)
+        self.assertEqual(self.clipboard[0], "alt")
+        self.assertEqual(app.status_label.cget("text"), "Update läuft – bitte warten")
+        app.updates.running = False
+
     def test_tk_scaling_does_not_follow_the_windows_scaling(self):
         root = tk.Tk()
         root.tk.call("tk", "scaling", 2.0)  # wie bei Windows-Skalierung 150 %

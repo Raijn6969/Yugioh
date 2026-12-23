@@ -166,9 +166,10 @@ class UpdateFlowTest(unittest.TestCase):
         saved, later, shown, queued = [], [], [], []
         if config is None:
             config = {update_flow.UPDATE_NOTIFIED_KEY: notified} if notified else {}
-        env = SimpleNamespace(busy=running, front=False, in_duel=None)   # vom Test veränderbarer Zustand des Overlays
+        env = SimpleNamespace(busy=running, front=False, in_duel=None, grab=None)   # vom Test veränderbarer Zustand des Overlays
         flow = UpdateFlow(
-            root=SimpleNamespace(after=lambda ms, func: later.append((ms, func)) or "id"),
+            root=SimpleNamespace(after=lambda ms, func: later.append((ms, func)) or "id",
+                                 grab_current=lambda: env.grab),
             get_config=lambda: config, save_config=lambda: saved.append(dict(config)),
             status=lambda text, color="white": shown.append((text, color)),
             run_on_ui=lambda func, *args: queued.append((func, args)), after_ids={},
@@ -279,6 +280,24 @@ class UpdateFlowTest(unittest.TestCase):
             flow.ask_when_idle()                           # Import fertig → jetzt wird gefragt
             ask.assert_called_once()
             self.assertEqual(flow.later, [])
+
+    def test_no_question_over_an_open_dialog_and_no_install_while_busy(self):
+        flow = self.make_flow()
+        flow.env.grab = "offene Meldung"
+        ask = self.found_once(flow, make_release())
+        ask.assert_not_called()
+        self.assertEqual(len(flow.later), 1)
+        flow.env.busy = True
+        with mock.patch.object(update_flow.threading, "Thread") as thread:
+            flow.start(make_release())
+        thread.assert_not_called()
+        self.assertFalse(flow.running)
+        flow.set_buttons.assert_not_called()
+
+    def found_once(self, flow, release):
+        with mock.patch.object(update_flow, "ask_choice", return_value=None) as ask:
+            flow.on_found(release)
+        return ask
 
     def test_install_choice_starts_the_worker(self):
         self.one_click_env()

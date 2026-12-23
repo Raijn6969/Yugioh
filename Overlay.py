@@ -245,7 +245,7 @@ class MasterDuelImporter:
             self._after_ids["review_notice"] = self.root.after(REVIEW_NOTICE_DELAY_MS, self._start_review_notice)
 
     def _show_config_broken(self, message: str):
-        if self._md_in_front():
+        if self._dialog_blocked():
             self._after_ids["config_broken"] = self.root.after(MD_FRONT_RETRY_MS,
                                                                lambda: self._show_config_broken(message))
             return
@@ -301,8 +301,22 @@ class MasterDuelImporter:
         self._queue_toast(f"Rückblick für {season_review.MONTHS[month - 1]} ist fertig – Deck → Winrate → Rückblick")
 
     def _show_tray_menu(self, x: int, y: int):
-        if self.tray:  # kann zwischen Rechtsklick und Tk-Thread beendet worden sein
-            self.tray.show_menu(self.root, x, y)
+        if not self.tray:  # kann zwischen Rechtsklick und Tk-Thread beendet worden sein
+            return
+        self.tray.show_menu(self.root, x, y)
+        grabbed = self.root.grab_current()
+        if grabbed is not None:  # der Griff einer offenen Meldung schluckte sonst die Klicks im Menü
+            grabbed.grab_release()
+            menu = self.tray._menu.window
+
+            def regrab(event):
+                if event.widget is menu and grabbed.winfo_exists():
+                    grabbed.grab_set()
+            menu.bind("<Destroy>", regrab, add="+")
+
+    def _dialog_blocked(self) -> bool:
+        """Fenster ohne Zutun des Nutzers warten: Master Duel vorne oder schon eine Meldung offen."""
+        return self.root.grab_current() is not None or self._md_in_front()
 
     # --- FEHLERBERICHT (Tray-Menü) ---
     def _create_report(self):
@@ -626,16 +640,20 @@ class MasterDuelImporter:
             return "Master Duel nicht vorne"
         if self.match_watch.editor_covered:
             return "Kartenansicht"
+        if self.editor_watch.visible is None and self.match_watch.in_duel:
+            return "Duell, Editor nicht prüfbar"
         return "kein Deck-Editor" if self.editor_watch.visible is False else "ausgeblendet (✕)"
 
     def _should_show(self, own_window_in_front: bool, md_in_front: bool) -> bool:
         """
         Sichtbar: ein Fenster des Importers ist vorne (z.B. gerade angeklickt), oder Master Duel ist vorne und
-        zeigt den Deck-Editor (noch nicht erkannt: nein; nicht prüfbar: ja) – während eines Imports immer, ebenso
-        während eines Updates (sonst sähe man den Fortschritt nicht).
+        zeigt den Deck-Editor (noch nicht erkannt: nein; nicht prüfbar: ja, außer im Duell) – während eines Imports
+        immer, ebenso während eines Updates (sonst sähe man den Fortschritt nicht).
         """
         show = own_window_in_front or self.updates.running or (
             md_in_front and (self.is_running or (self.editor_watch.visible is not False
+                                                 and not (self.editor_watch.visible is None
+                                                          and self.match_watch.in_duel)
                                                  and not self.match_watch.editor_covered)))
         if self._hidden_by_x and not (self.is_running or self.updates.running):
             # erst nach einer Pause ohne Overlay (Editor verlassen) wieder zeigen; Kartenansicht darüber ist keine
@@ -650,7 +668,7 @@ class MasterDuelImporter:
     def _ask_read_method(self):
         """Beim ersten Start fragen, wie Karten gelesen werden sollen (gilt für Import, Deck-Scan und Export)."""
         self._after_ids.pop("read_method", None)
-        if self._md_in_front():
+        if self._dialog_blocked():
             self._after_ids["read_method"] = self.root.after(MD_FRONT_RETRY_MS, self._ask_read_method)
             return
         choice = ask_choice(
@@ -669,7 +687,7 @@ class MasterDuelImporter:
         """Nach einem Update einmal zeigen, was neu ist – nicht über dem Spiel."""
         self._after_ids.pop("news", None)
         if whats_new.is_due(self.config):
-            if self._md_in_front() or self.is_running:
+            if self._dialog_blocked() or self.is_running:
                 self._after_ids["news"] = self.root.after(MD_FRONT_RETRY_MS, self._show_news)
                 return
             whats_new.show(self.root, self.bar.codes)
@@ -764,7 +782,7 @@ class MasterDuelImporter:
         self._after_ids.pop("ocr_offer", None)
         if not self._use_memory():
             return  # inzwischen schon umgestellt
-        if self.is_running or self.root.grab_current() or self._md_in_front():
+        if self.is_running or self._dialog_blocked():
             self._after_ids["ocr_offer"] = self.root.after(UPDATE_RETRY_MS, self._offer_ocr_when_idle, text)
             return
         text = text or ("Der Speicher-Modus funktioniert gerade nicht, oft nach einem Master-Duel-Update. "
@@ -919,8 +937,19 @@ class MasterDuelImporter:
             else:
                 self._ui_queue.append((func, args))
 
+    def _schedule_ui_queue(self):
+        """Den nächsten Takt planen; ein schon geplanter wird ersetzt (es läuft immer nur einer)."""
+        waiting = self._after_ids.pop("ui_queue", None)
+        if waiting is not None:
+            self.root.after_cancel(waiting)
+        delay = 2 if self._ui_queue else (12 if self.is_running else 50)
+        self._after_ids["ui_queue"] = self.root.after(delay, self._process_ui_queue)
+
     def _process_ui_queue(self):
         deadline = time.perf_counter() + 0.002
+        if not self._closing:
+            # Vor den Aufträgen: Eine Meldung, die dort auf den Nutzer wartet, hält sonst Tray und Meldungen an
+            self._schedule_ui_queue()
         try:
             while not self._closing:
                 with self._ui_lock:
@@ -935,8 +964,7 @@ class MasterDuelImporter:
                     break
         finally:
             if not self._closing:
-                delay = 2 if self._ui_queue else (12 if self.is_running else 50)
-                self._after_ids["ui_queue"] = self.root.after(delay, self._process_ui_queue)
+                self._schedule_ui_queue()
 
     # --- IMPORT-TIMER ---
     @staticmethod
@@ -1109,7 +1137,8 @@ class MasterDuelImporter:
             self.update_status("Automatisch nicht möglich", WARN)
             show_message(self.root, "Automatische Kalibrierung",
                          f"{message}\n\nDer Kalibrierungs-Assistent startet jetzt.", kind="warning")
-            self.open_calibration()
+            if not self._closing:  # bei offener Meldung im Tray beendet
+                self.open_calibration()
             return
         self.on_calibration_done(new_config)
         self.update_status(message, GOOD)
@@ -1145,6 +1174,8 @@ class MasterDuelImporter:
         card_ids + swap_label: Side-Tausch (side_profiles) – Ziel-Deck statt Zwischenablage, Deck wird nicht geleert
         (alles gilt als eingefügt), die Kontrolle am Ende entfernt bzw. sucht die getauschten Karten.
         """
+        if self._update_blocks():
+            return
         if memory is None:
             memory = self._use_memory()
         if not self.config.get("IS_CALIBRATED", False):
@@ -1247,6 +1278,12 @@ class MasterDuelImporter:
         names = getattr(self._core, "deck_names", None)
         return {str(name): str(cid) for cid, name in names.items()} if isinstance(names, dict) else {}
 
+    def _update_blocks(self) -> bool:
+        """Während eines Updates kein Import/Export: Das Update beendet das Programm mitten im Klicken."""
+        if self.updates.running:
+            self.update_status("Update läuft – bitte warten", WARN)
+        return self.updates.running
+
     def start_side_swap(self, card_ids, label):
         """Side-Profil anwenden bzw. zurücktauschen (aus dem Deck-Fenster): card_ids = Ziel-Deck."""
         if self.is_running:
@@ -1270,7 +1307,7 @@ class MasterDuelImporter:
 
     # --- DECK-EXPORT ---
     def start_export_thread(self):
-        if self.is_running:
+        if self.is_running or self._update_blocks():
             return
         self.is_running = True
         # Schon gescannt (Deck-Fenster oder letzter Export) und Deck seitdem unverändert? Dann nicht neu lesen
@@ -1346,7 +1383,7 @@ class MasterDuelImporter:
 
     def _show_db_recovered(self, broken, date):
         """Einmal Bescheid geben: die Datenbank war beschädigt (siehe card_stats.recover_database)."""
-        if self._md_in_front():
+        if self._dialog_blocked():
             self._after_ids["db_recovered"] = self.root.after(
                 MD_FRONT_RETRY_MS, lambda: self._show_db_recovered(broken, date))
             return
@@ -1378,7 +1415,7 @@ class MasterDuelImporter:
 
     def _import_from_history(self, code):
         """Deck aus dem Verlauf erneut importieren: Deck-Code in die Zwischenablage, dann wie gewohnt starten."""
-        if self.is_running:
+        if self.is_running or self._update_blocks():
             return
         pyperclip.copy(code)
         self.start_import_thread()
@@ -1428,10 +1465,9 @@ class MasterDuelImporter:
 
     def _on_replay_saved(self, info, steps):
         """Replay mitgeschnitten → kurze Meldung (ansehen: Winrate → Match anklicken)."""
-        opponent = next((n for i, n in enumerate(info.names) if i != info.my_id), "")
         self.update_status(f"Replay aufgenommen ({steps} Schritte)", GOOD)
         if self.tray:
-            self.tray.notify(f"Replay{' gegen ' + opponent if opponent else ''} aufgenommen ({steps} Schritte) – "
+            self.tray.notify(f"Replay aufgenommen ({steps} Schritte) – "
                              f"ansehen: Deck-Fenster → Winrate → Match anklicken", "MD Importer")
         if self.extras:
             self.extras.refresh_winrate()

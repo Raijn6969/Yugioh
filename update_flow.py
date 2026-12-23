@@ -25,7 +25,7 @@ from dark_dialog import ask_choice, show_message
 from debug_log import append, dlog
 from extras_panel import READ_METHOD_KEY, UPDATE_AFTER_DUEL_KEY
 from window_automation import find_md_window
-from window_style import BAD, GOOD, INFO
+from window_style import BAD, GOOD, INFO, WARN
 
 UPDATE_NOTIFIED_KEY = "UPDATE_NOTIFIED"  # Einstellung: zuletzt gemeldete neuere Version (Frage nur einmal je Version)
 UPDATE_RETRY_MS = 1000  # läuft ein Import, wird die Update-Frage so lange verschoben
@@ -129,7 +129,7 @@ class UpdateFlow:
         in_duel = self.in_duel() if update_after_duel(self.get_config()) else None
         # ohne Speicher-Verbindung (z. B. kurz nach dem Start) ist unbekannt, ob ein Duell läuft
         blocked = self.md_in_front() if in_duel is None else in_duel
-        if self.busy() or (not user and blocked):
+        if self.busy() or (not user and (blocked or self.root.grab_current())):  # nie über eine offene Frage
             self.after_ids["update_ask"] = self.root.after(UPDATE_RETRY_MS, lambda: self.ask_when_idle(user))
             return
         release = self.release
@@ -149,6 +149,9 @@ class UpdateFlow:
 
     def start(self, release):
         """Laden, entpacken, Hilfsskript starten, beenden (im Hintergrund; Fortschritt in der Statuszeile)."""
+        if self.busy():  # das Update beendet das Programm: nie mitten in einen Import
+            self.status("Update erst nach dem Vorgang (Tray-Symbol → Update)", WARN)
+            return
         self.running = True
         self.set_buttons(tk.DISABLED)
         self.show_overlay()
@@ -192,7 +195,7 @@ class UpdateFlow:
     def show_failed_marker(self):
         """Das Update-Skript konnte nicht alles kopieren (update_failed.txt im Programmordner): einmal Bescheid
         geben."""
-        if self.md_in_front():
+        if self.md_in_front() or self.root.grab_current():
             self.after_ids["update_failed"] = self.root.after(self.md_retry_ms, self.show_failed_marker)
             return
         code = updater.take_failed_marker(APP_DIR)

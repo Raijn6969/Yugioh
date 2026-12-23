@@ -7,7 +7,8 @@ Damit das im Hintergrund kaum Rechenzeit kostet, merkt sich der Wächter, wie de
 (kleines Graustufen-Abbild): Sieht er aus wie ein schon gelesener, gilt dessen Ergebnis; gelesen wird nur bei
 einem neuen Bild, das beim nächsten Prüfen noch genauso aussieht (ein bewegtes Bild – Duell, Animation – wird nicht
 gelesen, sondern zählt als "kein Editor"), und höchstens alle OCR_INTERVAL Sekunden. Erst nach NEGATIVE_CONFIRM
-Treffern "kein Editor" hintereinander wird ausgeblendet (kurze Störungen lassen das Overlay nicht flackern).
+Treffern "kein Editor" hintereinander wird ausgeblendet (kurze Störungen lassen das Overlay nicht flackern). Ebenso gilt
+der Editor erst nach OCR_FAILURES gescheiterten Lesungen in Folge als nicht prüfbar.
 """
 
 import threading
@@ -19,6 +20,7 @@ from PIL import Image
 
 import md_layout
 from auto_calibration import deck_editor_visible
+from debug_log import dlog_changed
 
 CHECK_INTERVAL = 0.4    # Sekunden zwischen zwei Prüfungen
 OCR_INTERVAL = 1.0      # höchstens so oft Texterkennung (nur bei neuem Bild)
@@ -26,6 +28,7 @@ SIGNATURE_SIZE = (48, 12)
 SAME_IMAGE = 6.0        # mittlere Abweichung (0–255), bis zu der zwei Ausschnitte als gleich gelten
 CACHE_SIZE = 12
 NEGATIVE_CONFIRM = 2
+OCR_FAILURES = 3        # so viele gescheiterte Lesungen in Folge bis "nicht prüfbar" (ein Hänger ändert nichts)
 GRACE_AFTER_FOCUS = 1.5  # nach dem Zurückwechseln nicht prüfen: das Spiel zeichnet neu (schwarz/halb) → Flackern
 
 
@@ -48,13 +51,14 @@ class EditorDetector:
         # None = nicht prüfbar (kein 16:9, keine Texterkennung) → Overlay zeigen
         self.visible: Optional[bool] = False
         self._negatives = 0
+        self._failures = 0
         self._last_ocr = -OCR_INTERVAL
         self._previous: Optional[bytes] = None  # Abbild der letzten Prüfung (nur wenn es unbekannt war)
 
     def update(self, image: Optional[Image.Image]) -> Optional[bool]:
         """Neues Bild des Ausschnitts (None = nicht prüfbar, z.B. kein 16:9). Returns: Editor sichtbar?"""
         if image is None:
-            self.visible, self._negatives, self._previous = None, 0, None
+            self.visible, self._negatives, self._failures, self._previous = None, 0, 0, None
             return None
         signature = header_signature(image)
         known = next((result for sig, result in self.cache if signature_distance(sig, signature) <= SAME_IMAGE),
@@ -71,9 +75,14 @@ class EditorDetector:
                 self._last_ocr, self._previous = self.clock(), None
                 try:
                     known = bool(self.read_text())
-                except Exception:  # Texterkennung nicht verfügbar → nicht ausblenden
-                    self.visible, self._negatives = None, 0
-                    return None
+                except Exception as e:  # Texterkennung hängt oder fehlt
+                    dlog_changed("editor-ocr", f"[EDITOR] Texterkennung fehlgeschlagen: {type(e).__name__}: {e}")
+                    self._failures += 1
+                    self._previous = signature  # dasselbe Bild später noch einmal lesen, nicht als neu zählen
+                    if self._failures >= OCR_FAILURES:
+                        self.visible, self._negatives = None, 0
+                    return self.visible
+                self._failures = 0
                 self.cache = [(signature, known)] + self.cache[:CACHE_SIZE - 1]
         else:
             self._previous = None

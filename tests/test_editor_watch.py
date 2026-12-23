@@ -1,6 +1,7 @@
 """Overlay nur im Deck-Editor: Erkennung über die Überschrift "Main Deck" mit möglichst wenig Texterkennung."""
 
 import unittest
+from unittest import mock
 
 from PIL import Image, ImageDraw
 
@@ -89,9 +90,21 @@ class EditorDetectorTest(unittest.TestCase):
         self.tick(header("Home"))
         self.tick(header("Home"))
         self.assertIsNone(self.tick(None))  # z.B. Master Duel nicht im 16:9-Format
-        self.detector.read_text = lambda: (_ for _ in ()).throw(OSError("Tesseract fehlt"))
-        self.tick(header("Neu", shade=200), seconds=2)
-        self.assertIsNone(self.tick(header("Neu", shade=200), seconds=2))
+
+    def test_only_repeated_ocr_failures_mean_not_checkable(self):
+        self.answers = [True]
+        self.tick(header("Main Deck"))
+        self.tick(header("Main Deck"))
+
+        def broken():
+            raise OSError("Tesseract fehlt")
+        self.detector.read_text = broken
+        with mock.patch.object(editor_watch, "dlog_changed") as log:
+            self.tick(header("Neu", shade=200), seconds=2)
+            self.assertTrue(self.tick(header("Neu", shade=200), seconds=2))   # erste Lesung gescheitert
+            self.assertTrue(self.tick(header("Neu", shade=200), seconds=2))   # zweite
+            self.assertIsNone(self.tick(header("Neu", shade=200), seconds=2))  # dritte: nicht prüfbar
+        self.assertIn("Tesseract fehlt", log.call_args.args[1])
 
 
 class GraceAfterFocusTest(unittest.TestCase):
@@ -123,13 +136,14 @@ class GraceAfterFocusTest(unittest.TestCase):
 
 
 class ShouldShowTest(unittest.TestCase):
-    def decide(self, own, md, editor, running=False, updating=False, covered=False, hidden_by_x=False, fake=None):
+    def decide(self, own, md, editor, running=False, updating=False, covered=False, hidden_by_x=False, fake=None,
+               duel=False):
         fake = fake or type("App", (), {})()
         fake.is_running = running
         fake.updates = type("U", (), {"running": updating})()
         fake._hidden_by_x = hidden_by_x
         fake.editor_watch = type("W", (), {"visible": editor})()
-        fake.match_watch = type("M", (), {"editor_covered": covered})()
+        fake.match_watch = type("M", (), {"editor_covered": covered, "in_duel": duel})()
         import Overlay
         return Overlay.MasterDuelImporter._should_show(fake, own, md)
 
@@ -144,6 +158,12 @@ class ShouldShowTest(unittest.TestCase):
         self.assertTrue(self.decide(own=False, md=True, editor=True, covered=True, running=True))
         # Update lädt: Fortschritt zeigen
         self.assertTrue(self.decide(own=False, md=False, editor=False, updating=True))
+
+    def test_unknown_editor_stays_hidden_during_a_duel(self):
+        self.assertFalse(self.decide(own=False, md=True, editor=None, duel=True))
+        self.assertTrue(self.decide(own=False, md=True, editor=None, duel=True, running=True))
+        self.assertTrue(self.decide(own=True, md=False, editor=None, duel=True))
+        self.assertTrue(self.decide(own=False, md=True, editor=True, duel=True))  # Side-Deck im Match
 
     def test_hidden_by_x_survives_a_card_view_but_not_leaving_the_editor(self):
         app = type("App", (), {})()
