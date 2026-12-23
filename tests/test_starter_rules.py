@@ -32,8 +32,8 @@ class RulesTest(unittest.TestCase):
         con = sqlite3.connect(path)
         create_tables(con)
         for cid in ("1", "2"):
-            con.execute("INSERT INTO cards VALUES (?, 'Runick Tip', 'Spell Card', 'spell', 'Quick-Play', NULL, '', ?, 0)",
-                        (cid, TIP))
+            card = (cid, "Runick Tip", "Spell Card", "spell", "Quick-Play", None, "", TIP, 0)
+            con.execute("INSERT INTO cards VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", card)
             con.execute("INSERT INTO starter_auto VALUES (?, 0, 'alt')", (cid,))
         con.execute("INSERT INTO starter_overrides VALUES ('2', 0, 0)")
         con.execute("INSERT INTO meta VALUES ('rules_version', '4')")
