@@ -4,7 +4,7 @@ Alle Rückmeldungen zum Aussehen und zur Bedienung, an einer Stelle. Vor jeder A
 neuen Rückmeldung ergänzen: Regel oben anpassen, Eintrag unten im Verlauf. Widerspricht Neues einer alten Regel, gilt das
 Neue, und die alte Regel wird ersetzt.
 
-Stand: 23.12.2026
+Stand: 24.12.2026
 
 ## Was gilt
 
@@ -116,6 +116,8 @@ Stand: 23.12.2026
 
 ## Offen
 
+- Mandifip-Vorschläge vom 24.12.2026 (`C:\Designs\MD-Importer-Entwuerfe\Mandifip_*.png`), Wahl steht aus: Paletten „Goldener Olymp“,
+  „Äther“, „Blutmond“; A Goldschrift, B zwei Ringe für die Winrate, C Licht unter der Maus.
 - Referenzen für starke Yu-Gi-Oh-Designs: `C:\Designs\Yugioh_Referenzen.md`; die besten sollen in einen Design-Skill (B, Folienglanz,
   ist eingebaut; Auswahl aus A und C–F offen).
 - React Bits und Canvas UI liegen als Ideenquelle in `C:\Designs\Bibliotheken` (Web-Code, nicht direkt in Tkinter
