@@ -33,6 +33,8 @@ HAND_USES = [
 ]
 # Im Zug des Gegners: Quick Effect oder ausgelöst durch den Gegner
 OPPONENT_TURN = re.compile(r"\(quick effect\)|your opponent|opponent's|either player|either turn")
+# Nur dort, nicht auch im eigenen Zug (z.B. Effect Veiler: "During your opponent's Main Phase")
+ONLY_OPPONENT_TURN = re.compile(r"during your opponent's\b")
 # Trifft den Gegner (in Kosten oder Wirkung)
 INTERACTS = re.compile(r"opponent|either player|neither player|either gy|negate|destroy that|"
                        r"any card sent to the gy|monsters on the field")
@@ -79,5 +81,6 @@ def classify_handtrap(card_type: str, frame: str, desc: str, name: str = "") -> 
         if use is None or NOT_HANDTRAP.search(low) or not INTERACTS.search(f"{cost};{effect}"):
             continue
         what = "negiert" if "negate" in effect else "stört den Gegner"
-        return HandtrapGuess(True, f"im Zug des Gegners aus der Hand ({use}) – {what}")
+        when = "nur im Zug des Gegners" if ONLY_OPPONENT_TURN.search(condition) else "in beiden Zügen"
+        return HandtrapGuess(True, f"{when} aus der Hand ({use}) – {what}")
     return HandtrapGuess(False, "nicht aus der Hand im Zug des Gegners nutzbar")

@@ -121,6 +121,8 @@ Stand: 24.12.2026
   eigenen Fenster, die Ansicht darunter wird nicht mehr neu gezeichnet. „Plasma-Pink funktioniert maybe nicht?“: Der nötige
   Neustart war zu unauffällig, seine Zeile in den Optionen sieht jetzt aus wie ein Hauptknopf.
 - **24.12.2026** Klick auf eine Extra-Deck-Karte lud die Statistik unten sichtbar neu: „Das muss nicht sein“. Bleibt jetzt stehen.
+- **24.12.2026** Text zur Handtrap: „funktionieren nicht alle nur im zug des gegners“. Jetzt „in beiden Zügen“ bzw. „nur im Zug
+  des Gegners“, je nach Kartentext.
 
 ## Offen
 

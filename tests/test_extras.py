@@ -208,7 +208,9 @@ class HandtrapRulesTest(unittest.TestCase):
         self.assertFalse(guess_handtrap("lukias").handtrap)
 
     def test_reason(self):
-        self.assertEqual(guess_handtrap("ash").reason, "im Zug des Gegners aus der Hand (abwerfen) – negiert")
+        self.assertEqual(guess_handtrap("ash").reason, "in beiden Zügen aus der Hand (abwerfen) – negiert")
+        self.assertEqual(classify_handtrap(*HANDTRAPS["Effect Veiler"]).reason,
+                         "nur im Zug des Gegners aus der Hand (von der Hand auf den Friedhof) – negiert")
         self.assertEqual(classify_handtrap(*HANDTRAPS["Infinite Impermanence"]).reason,
                          "Falle, aus der Hand aktivierbar")
 
