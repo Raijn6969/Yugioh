@@ -111,6 +111,8 @@ Stand: 23.12.2026
   Danach: Glanz „okay, aber etwas zu grell“, auf 60 % gedämpft. Dann „noch etwas
   reaktiver“: folgt der Maus ohne Verzögerung, Farben wechseln schneller.
   Wunsch: Hinweis über dem Deck im Duell-Menü, bis der Deck-Editor einmal offen war (Vorbild untapped.gg).
+- **24.12.2026** 144 Hz „bitte hinkriegen“, also auch beim Öffnen der Ansichten und beim Klick im Verlauf. Danach Vorschläge,
+  was sich von den Mandifip-Designs (`C:\Designs\Vorlagen\Mandifip`) sinnvoll einbauen lässt.
 
 ## Offen
 

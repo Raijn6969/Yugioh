@@ -1,4 +1,5 @@
 import threading
+import time
 import tkinter as tk
 import unittest
 from collections import deque
@@ -66,6 +67,19 @@ class MotionTest(unittest.TestCase):
         self.assertFalse(clock.running)
         self.assertFalse(clock.precise)
         self.assertIsNone(clock.job)
+
+    def test_first_motion_waits_for_the_layout_and_then_runs_in_full(self):
+        shown = []
+        move = motion.tween(self.root, 200, shown.append)
+        self.root.after(1, lambda: time.sleep(.06))  # die Ansicht baut sich noch auf
+        end = time.perf_counter() + 2
+        while not shown and time.perf_counter() < end:
+            self.assertFalse(motion.running(self.root))
+            self.root.update()
+        self.assertTrue(motion.running(self.root))
+        self.assertLess(shown[0], .3)  # nicht mittendrin eingestiegen
+        move.cancel()
+        self.assertFalse(motion.running(self.root))
 
     def test_destroy_stops_timer(self):
         root = tk.Tk()

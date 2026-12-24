@@ -1003,8 +1003,7 @@ class ExtrasPanelTest(unittest.TestCase):
         history = self.panel.history
         self.assertEqual((len(history.entries), len(history.rows)), (60, history_panel.SHOWN))
         self.assertEqual(history.note.get(), "60 Decks, das letzte oben")
-        labels = [w.cget("text") for w in history.inner.winfo_children() if isinstance(w, tk.Label)]
-        self.assertEqual(labels, ["+ 10 weitere – Suche nutzen"])
+        self.assertEqual(history.canvas.itemcget("more", "text"), "+ 10 weitere – Suche nutzen")
 
     def test_history_opens_deck_without_game(self):
         import extras_panel
@@ -1059,6 +1058,26 @@ class ExtrasPanelTest(unittest.TestCase):
         history._select(history.entries[1].id)
         self.pump(0.6)
         self.assertEqual([row.shine is not None for row in (first, second)], [False, True])
+        self.assertEqual((first.y, second.y, second.y + second.height), (0, first.height, history._size[0]))  # lückenlos
+        self.assertGreater(second.height, first.height)
+        above = history.canvas.find_all().index
+        self.assertLess(max(map(above, history.canvas.find_withtag(first.tag))),
+                        min(map(above, history.canvas.find_withtag(second.tag))))  # verdeckt, was aus der ersten übersteht
+
+    def test_history_row_under_the_mouse_lights_up_and_explains_itself(self):
+        for i in range(2):
+            self.db.add_history(f"#main\n{i + 1}\n", [str(i + 1)], now=i + 1)
+        self.open("Verlauf")
+        history = self.panel.history
+        self.pump(0.4)
+        second = history.rows[1]
+        history.canvas.event_generate("<Motion>", x=9, y=second.y + 9)
+        self.pump(0.5)
+        self.assertEqual((history._over, second._glow), (second, 1.0))
+        self.assertIsNotNone(history._tip)
+        history.canvas.event_generate("<Leave>")
+        self.pump(0.4)
+        self.assertEqual((history._over, second._glow, history._tip), (None, 0.0, None))
 
     def test_history_buttons_act_on_selected_deck_and_search_clears_selection(self):
         copied, ids = [], []
@@ -1070,15 +1089,18 @@ class ExtrasPanelTest(unittest.TestCase):
         self.pump(0.1)
         first, second = history.entries
         self.assertEqual(history.selected, first.id)  # das oberste ist schon gewählt
-        row = history._rows_by_id[second.id]
+        row, canvas = history._rows_by_id[second.id], history.canvas
+
+        def ground(deck):
+            return canvas.itemcget(f"{deck.tag}ground", "fill")
         with mock.patch.object(self.root, "report_callback_exception") as failed:
-            row.event_generate("<ButtonPress-1>", x=9, y=9)  # gedrückt: hellt sich auf, gewählt wird beim Loslassen
+            canvas.event_generate("<ButtonPress-1>", x=9, y=row.y + 9)  # gedrückt: hellt sich auf, gewählt beim Loslassen
         failed.assert_not_called()
-        self.assertNotEqual(row.cget("bg"), history._rows_by_id[first.id].cget("bg"))
-        row.event_generate("<ButtonRelease-1>", x=9, y=-9)  # daneben losgelassen = abgebrochen
-        self.assertEqual((history.selected, row.cget("bg")), (first.id, history._rows_by_id[first.id].cget("bg")))
-        row.event_generate("<ButtonPress-1>", x=9, y=9)
-        row.event_generate("<ButtonRelease-1>", x=9, y=9)
+        self.assertNotEqual(ground(row), ground(history._rows_by_id[first.id]))
+        canvas.event_generate("<ButtonRelease-1>", x=9, y=row.y - 9)  # daneben losgelassen = abgebrochen
+        self.assertEqual((history.selected, ground(row)), (first.id, ground(history._rows_by_id[first.id])))
+        canvas.event_generate("<ButtonPress-1>", x=9, y=row.y + 9)
+        canvas.event_generate("<ButtonRelease-1>", x=9, y=row.y + 9)
         self.assertEqual([history._rows_by_id[e.id].selected for e in (first, second)], [False, True])
         history.action_buttons["Code kopieren"].invoke()
         self.assertEqual(copied, [second.code])

@@ -161,8 +161,7 @@ class MatchupPanel:
         self.small_photos.prepare(t.passcode for t in worst(matchup))
         self._results.put((generation, matchup))
         missing = self.photos.missing(passcodes)
-        if missing:  # einmal online laden, dann nachträglich zeigen
-            card_images.download(missing, folder=self.image_folder)
+        if missing and card_images.download(missing, folder=self.image_folder):  # nachträglich zeigen
             self.photos.prepare(missing)
             self.small_photos.prepare(t.passcode for t in worst(matchup) if t.passcode in missing)
             self._results.put((generation, IMAGES_LOADED))

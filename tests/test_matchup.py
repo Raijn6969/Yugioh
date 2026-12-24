@@ -253,6 +253,14 @@ class MatchupPanelTest(unittest.TestCase):
             self.root.update()
             time.sleep(0.01)
 
+    def test_draws_again_only_when_missing_pictures_arrived(self):
+        for loaded in (0, 1):
+            with self.subTest(loaded=loaded), mock.patch("card_images.download", return_value=loaded), \
+                    mock.patch.object(self.panel, "_render_threats") as render:
+                self.panel.refresh()
+                self.wait()
+                self.assertEqual(render.call_count, 1 + loaded)
+
     def test_threats_of_this_deck_then_all_decks(self):
         self.pump(0.6)  # die Zahl zählt hoch
         self.assertEqual((self.panel.rate_label.cget("text"), self.panel.sum_label.cget("text")),

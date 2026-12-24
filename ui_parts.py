@@ -371,7 +371,8 @@ class Rail(tk.Canvas):
         def step(q: float) -> None:
             self._accent, self._active_fill = (motion.mix(a, b, q) for a, b in zip(start, colors))
             self._draw_mark()
-            self._place_names()
+            if self._open:  # zugeklappt sind die Namen nicht zu sehen
+                self._place_names()
         self._accent_tween = motion.tween(self, motion.SLOW, step)
 
     def select(self, name: Optional[str]) -> None:
@@ -622,20 +623,24 @@ class Field(tk.Frame):
 # ── Scrollbarer Bereich ──
 class ScrollFrame(tk.Frame):
     """Scrollbarer Inhalt in `inner`. Der Inhalt endet 15 px vor dem rechten Fensterrand, in diesem Streifen liegt die
-    Scrollleiste – so stehen die rechten Kanten aller Ansichten übereinander (siehe EDGE_PAD)."""
+    Scrollleiste – so stehen die rechten Kanten aller Ansichten übereinander (siehe EDGE_PAD). inner=False: Der Aufrufer
+    zeichnet selbst auf `canvas`."""
 
-    def __init__(self, master: tk.Misc, scale: float = 1.0):
+    def __init__(self, master: tk.Misc, scale: float = 1.0, inner: bool = True):
         super().__init__(master, bg=BG)
         self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
         self.bar = DarkScrollbar(self, command=self.canvas.yview, bg=BG, scale=scale)
         self.canvas.config(yscrollcommand=self.bar.set)
         self.bar.pack(side=tk.RIGHT, fill=tk.Y, padx=(int(4 * scale), int(3 * scale)))
         self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.expected_width = self._expected_width(scale)
+        bind_wheel(self.canvas)
+        if not inner:
+            return
         self.inner = tk.Frame(self.canvas, bg=BG)
         self.inner.bind("<Configure>", lambda e: self.canvas.config(scrollregion=(0, 0, e.width, e.height)))
-        window = self.canvas.create_window(0, 0, window=self.inner, anchor="nw", width=self._expected_width(scale))
+        window = self.canvas.create_window(0, 0, window=self.inner, anchor="nw", width=self.expected_width)
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(window, width=e.width))
-        bind_wheel(self.canvas)
 
     def _expected_width(self, scale: float) -> int:
         """Breite, die der Inhalt gleich bekommt (0 = unbekannt): Sonst zeichnet jede Zeile zweimal, erst schmal."""

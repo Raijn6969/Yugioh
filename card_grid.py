@@ -21,6 +21,7 @@ LIFT = 4           # so weit hebt sich eine Karte unter der Maus
 LINE = 17          # Höhe eines Schilds bzw. einer Zeile
 BAR = 5
 ROW_GAP = 9
+PER_FRAME = 4      # so viele Karten zeichnet ein Bild beim animierten Erscheinen
 DEFAULT_WIDTH = 460  # solange die Fläche noch nicht zu sehen ist
 
 
@@ -92,8 +93,10 @@ class CardGrid:
         self._message = text, color
 
     def finish(self, animate: bool = False) -> None:
-        """Alles eingetragen: zeichnen. animate: die Balken wachsen auf ihren Wert."""
-        self._draw(0.0 if animate and motion.enabled() else 1.0)
+        """Alles eingetragen: zeichnen. animate: die Balken wachsen auf ihren Wert; die Karten kommen auf mehrere Bilder
+        verteilt, alle auf einmal hielten laufende Bewegungen an."""
+        animate = animate and motion.enabled()
+        self._draw(0.0 if animate else 1.0, spread=animate)
         if animate:
             self._tweens["bars"] = motion.tween(self.canvas, motion.SLOW, self._set_bars)
 
@@ -110,9 +113,9 @@ class CardGrid:
     # ── Zeichnen ──
     def _on_configure(self, event) -> None:
         if event.width != self._width:
-            self._draw()
+            self._draw(spread=self._waiting and motion.running(self.canvas))
 
-    def _draw(self, bars: float = 1.0, now: bool = False) -> None:
+    def _draw(self, bars: float = 1.0, now: bool = False, spread: bool = False) -> None:
         for tween in self._tweens.values():
             tween.cancel()
         self._tweens.clear()
@@ -122,6 +125,8 @@ class CardGrid:
         self._boxes: List[tuple] = []          # je Karte: (x1, y1, x2, y2)
         self._bars: List[tuple] = []           # (Element, x, y, Breite, Anteil)
         self._bar_lengths = {}
+        self._share = bars                     # so weit sind die Balken gewachsen
+        self._todo: List[tuple] = []           # noch nicht gezeichnete Karten
         self._lift: Dict[int, float] = {}
         self._width = c.winfo_width()
         self._waiting = self._width <= 1 and not now
@@ -143,7 +148,7 @@ class CardGrid:
             extra = max((self._extra_height(t) for t in tiles), default=0)
             row = h + extra + int(ROW_GAP * s)
             for i, tile in enumerate(tiles):
-                self._tile(tile, round(i % self.columns * (w + gap)), y + i // self.columns * row, h + extra, bars)
+                self._todo.append((tile, round(i % self.columns * (w + gap)), y + i // self.columns * row, h + extra))
             y += -(-len(tiles) // self.columns) * row
         if self._message is not None:
             y += int(22 * s)
@@ -154,8 +159,16 @@ class CardGrid:
         c.config(scrollregion=(0, 0, width, y))
         if not self.scrollable:
             c.config(height=max(1, y))
+        self._draw_tiles(PER_FRAME if spread else len(self._todo))
         if self._hovered is not None and self._hovered < len(self.tiles):
             self._set_lift(self._hovered, 1.0)
+
+    def _draw_tiles(self, count: int) -> None:
+        for spot in self._todo[:count]:
+            self._tile(*spot, self._share)
+        del self._todo[:count]
+        if self._todo:
+            self._tweens["tiles"] = motion.Frame(self.canvas, lambda: self._draw_tiles(count))
 
     def _extra_height(self, tile: Tile) -> int:
         s = self.s
@@ -222,6 +235,7 @@ class CardGrid:
             self.canvas.coords(item, x, y, x + length, y + int(BAR * self.s))
 
     def _set_bars(self, q: float) -> None:
+        self._share = q
         for bar in self._bars:
             self._set_bar(bar, q)
 

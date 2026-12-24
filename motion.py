@@ -44,6 +44,7 @@ def _auto_hz(widget):
     return 144
 
 
+SETTLE = .15  # so lange (s) wartet die erste Bewegung höchstens auf den Aufbau einer Ansicht
 QUICK, STANDARD, SLOW = 120, 200, 320  # ms: Knopf/Hover, Marken und Ansichten, Balken und Karten
 
 _enabled = True
@@ -66,6 +67,12 @@ def enabled() -> bool:
     return _enabled
 
 
+def running(widget: tk.Misc) -> bool:
+    """Bewegt sich gerade etwas? Dann gehört die Rechenzeit den Bildern."""
+    clock = widget._root().__dict__.get("_motion_clock")
+    return clock is not None and clock.moving
+
+
 def ease_out(q: float) -> float:
     return 1 - (1 - q) ** 3
 
@@ -82,13 +89,14 @@ def mix(start: str, end: str, q: float) -> str:
 
 
 class _Clock:
-    """Ein Timer pro Tk-Instanz. Alle Bewegungen eines Bildes sehen dieselbe Zeit."""
+    """Ein Timer pro Tk-Instanz. Alle Bewegungen eines Bildes sehen dieselbe Zeit. Die erste beginnt, wenn Tk eine gerade
+    geöffnete Ansicht fertig aufgebaut hat: Sonst fielen die ersten Bilder aus."""
 
     def __init__(self, root):
         self.root = root
         self.running = {}
         self.job = None
-        self.ticking = self.precise = False
+        self.ticking = self.precise = self.moving = False
         self.auto = 144
         self.refresh_at = 0
         root.bind("<Destroy>", self._destroy, add="+")
@@ -104,13 +112,35 @@ class _Clock:
     def add(self, tween):
         self.running[tween] = None
         if self.job is None and not self.ticking:
-            now = time.perf_counter()
             if _timer and not self.precise:
                 self.precise = _timer.timeBeginPeriod(1) == 0
-            self.due = now + .001
-            self.job = self.root.after(1, self.tick)
+            self.job = self.root.after_idle(lambda: self._settle(time.perf_counter() + SETTLE))
+
+    def _settle(self, until, calm=0):
+        """Verschachtelte Rahmen ordnen sich in mehreren Runden (Layout, <Configure>, Zeichnen). Fertig ist die Ansicht,
+        wenn drei Runden hintereinander kaum noch etwas zu tun hatten."""
+        self.job = self.root.after(1, self._wait, until, calm, time.perf_counter())
+
+    def _wait(self, until, calm, since):
+        self.job = self.root.after_idle(self._settled, until, calm, since)
+
+    def _settled(self, until, calm, since):
+        now = time.perf_counter()
+        calm = calm + 1 if now - since < .004 else 0
+        if calm < 3 and now < until:
+            self._settle(until, calm)
+        else:
+            self._begin()
+
+    def _begin(self):
+        self.moving = True
+        self.due = now = time.perf_counter()
+        for move in self.running:
+            move.start = max(move.start, now + move.delay)
+        self.tick()
 
     def stop(self):
+        self.moving = False
         if self.precise:
             _timer.timeEndPeriod(1)
             self.precise = False
@@ -162,12 +192,12 @@ class Frame:
 
     def __init__(self, widget, callback, delay=0):
         self.widget, self.callback = widget, callback
-        self.active = True
+        self.active, self.delay = True, delay / 1000
         root = widget._root()
         if "_motion_clock" not in root.__dict__:
             root._motion_clock = _Clock(root)
         self.clock = root._motion_clock
-        self.start = time.perf_counter() + delay / 1000
+        self.start = time.perf_counter() + self.delay
         self.clock.add(self)
 
     def _frame(self, now):

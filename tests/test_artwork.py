@@ -69,6 +69,24 @@ class ArtworkTest(unittest.TestCase):
         painter.want(("t", "7"), ["7"], self.fail, results.append)  # fertig: sofort und ohne neu zu rechnen
         self.assertEqual(len(results), 3)
 
+    def test_painter_continues_a_long_delivery_piece_by_piece(self):
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        painter, seen = artwork.Painter(root, self.folder), []
+        self.addCleanup(painter.close)
+
+        def deliver(count):
+            for i in range(count):
+                seen.append(i)
+                time.sleep(.004)
+                yield
+        with mock.patch.object(artwork.motion, "running", return_value=True):
+            painter.want(None, (), lambda: 4, deliver)
+            self.assertTrue(self.pump(root, lambda: seen))
+            self.assertLess(len(seen), 4)  # nicht alles in einem Bild
+            self.assertTrue(self.pump(root, lambda: len(seen) == 4))
+
     def test_foil_rests_at_both_ends_and_shines_in_between(self):
         noise = Image.effect_noise((60, 40), 60).convert("RGB")
         pictures = foil.Frames(noise, 1.0, lambda p: p)

@@ -5,7 +5,7 @@ OpponentTable mit Bildern). Alles auf Zeichenflächen.
 """
 
 import tkinter as tk
-from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
 from PIL import Image, ImageTk
 
@@ -247,7 +247,7 @@ class ResultStrip(tk.Canvas):
         for i, match in enumerate(self.matches):  # solange die Bilder fehlen: nur die Form
             top, left = self._y(match), i * step
             self.create_polygon(left + lean, top, left + step + lean, top, left + step, top + size, left, top + size,
-                                fill=PANEL, width=0, tags="plain")
+                                fill=PANEL, width=0, tags=f"plain{i}")
         measure = shared_font(self, small).measure
         for name, first, count, _ in groups:
             if name and measure(name) + int(8 * s) < count * step:
@@ -261,12 +261,17 @@ class ResultStrip(tk.Canvas):
                           lambda: _result_pieces(plan, results, step, size, lean, s, self.folder),
                           lambda pieces: self._show_pieces(pieces) if self.matches is wanted else None)
 
-    def _show_pieces(self, pieces: List[tuple]) -> None:
-        self.delete("plain", "piece")
-        self._photos = [tuple(ImageTk.PhotoImage(p, master=self) for p in pair) for pair in pieces]
-        for i, (match, photos) in enumerate(zip(self.matches, self._photos)):
-            self.create_image(round(i * self._step()), self._y(match), image=photos[0], anchor="nw",
+    def _show_pieces(self, pieces: List[tuple]) -> Iterator[None]:
+        self.delete("piece")
+        self._photos = photos = []
+        for i, (match, pair) in enumerate(zip(list(self.matches), pieces)):
+            if photos is not self._photos or not self.winfo_exists():
+                return  # inzwischen neu gezeichnet
+            photos.append(tuple(ImageTk.PhotoImage(p, master=self) for p in pair))
+            self.delete(f"plain{i}")
+            self.create_image(round(i * self._step()), self._y(match), image=photos[i][0], anchor="nw",
                               tags=("piece", f"piece{i}"))
+            yield
 
     def _at(self, x: int, y: int) -> Optional[int]:
         index = int((x - (self.LEAN / 2) * self.s) / self._step()) if self._width > 1 else -1
@@ -298,7 +303,7 @@ class ResultStrip(tk.Canvas):
                                      else when(match.played_at), self.s)
 
     def _leave(self) -> None:
-        if self._hover is not None and self._hover < len(self._photos):
+        if self._hover is not None:
             self._lift(self._hover, False)
         self._hover = None
         self._close_tip()
@@ -432,7 +437,9 @@ class TrendChart(tk.Canvas):
 
         def step(q: float) -> None:
             self._part = q
-            self._draw()
+            self._trace()
+        self._part = 0.0 if animate else 1.0
+        self._draw()
         self._tween = motion.tween(self, 2 * motion.SLOW if animate else 0, step)
 
     def _geometry(self) -> tuple:
@@ -452,29 +459,43 @@ class TrendChart(tk.Canvas):
             return
         s, small = self.s, font(SIZE_SMALL, self.s)
         left, top, w, h = self._geometry()
-        count = max(2, round(len(self.points) * self._part))
-        coords = [v for i in range(min(count, len(self.points))) for v in self._xy(i, (left, top, w, h))]
-        if len(coords) >= 4:
-            if glow.ON:
-                self._draw_glow((left, top, w, h), coords[-2])
-            else:
-                self.create_polygon(coords[0], top + h, *coords, coords[-2], top + h,
-                                    fill=motion.mix(BG, self.color, .2), width=0)
+        curve = len(self.points) > 1
+        if curve and glow.ON:
+            self._draw_glow((left, top, w, h))
+        elif curve:
+            self.create_polygon(0, 0, 0, 0, 0, 0, fill=motion.mix(BG, self.color, .2), width=0, tags="area")
         for i in range(3):  # zurückhaltendes Raster: oben, Mitte, unten
             y = top + h * i / 2
             value = self.high - (self.high - self.low) * i / 2
             self.create_line(left, y, left + w, y, fill=LINE)
             self.create_text(left - int(6 * s), y, text=f"{value * 100:.0f}", anchor="e", fill=MUTED, font=small)
-        if len(coords) >= 4 and not glow.ON:
-            self.create_line(*coords, fill=self.color, width=2, capstyle=tk.ROUND, joinstyle=tk.ROUND)
-        x, y = coords[-2:]
-        r = int(3 * s)
-        self.create_oval(x - r, y - r, x + r, y + r, fill=TEXT, outline=BG, width=1)
-        if self._part >= 1:
-            self.create_text(x + int(9 * s), y, text=f"{self.points[-1][1] * 100:.0f} %", anchor="w", fill=TEXT,
-                             font=font(SIZE_SMALL, s, bold=True))
+        if curve and not glow.ON:
+            self.create_line(0, 0, 0, 0, fill=self.color, width=2, capstyle=tk.ROUND, joinstyle=tk.ROUND, tags="line")
+        self.create_oval(0, 0, 0, 0, fill=TEXT, outline=BG, width=1, tags="dot")
+        self.create_text(0, 0, text=f"{self.points[-1][1] * 100:.0f} %", anchor="w", fill=TEXT,
+                         font=font(SIZE_SMALL, s, bold=True), tags="end")
+        self._trace()
 
-    def _draw_glow(self, geometry: tuple, end: float) -> None:
+    def _trace(self) -> None:
+        """Kurve bis `_part` zeigen; beim Hereinzeichnen bewegt sich nur sie, Raster und Zahlen stehen."""
+        if not self.points:
+            return
+        s, geometry = self.s, self._geometry()
+        left, top, w, h = geometry
+        count = min(max(2, round(len(self.points) * self._part)), len(self.points))
+        coords = [v for i in range(count) for v in self._xy(i, geometry)]
+        x, y = coords[-2:]
+        if len(coords) >= 4:
+            self.coords("area", coords[0], top + h, *coords, x, top + h)
+            self.coords("line", *coords)
+        self.coords("cover", x, 0, self.winfo_width(), int(self.cget("height")))
+        r = int(3 * s)
+        self.coords("dot", x - r, y - r, x + r, y + r)
+        self.coords("end", x + int(9 * s), y)
+        for tag in ("cover", "end"):
+            self.itemconfigure(tag, state=tk.HIDDEN if (self._part >= 1) == (tag == "cover") else tk.NORMAL)
+
+    def _draw_glow(self, geometry: tuple) -> None:
         """Die ganze Kurve als ein Bild (nur einmal gerechnet); beim Hereinzeichnen verdeckt, was noch fehlt."""
         size, key = (self.winfo_width(), int(self.cget("height"))), (self.color, geometry)
         if self._glow is None or self._glow[0] != key:
@@ -482,8 +503,7 @@ class TrendChart(tk.Canvas):
             picture = glow.chart(size, line, geometry[1] + geometry[3], self.color, BG)
             self._glow = key, ImageTk.PhotoImage(picture, master=self)
         self.create_image(0, 0, image=self._glow[1], anchor="nw")
-        if self._part < 1:
-            self.create_rectangle(end, 0, *size, fill=BG, width=0)
+        self.create_rectangle(0, 0, 0, 0, fill=BG, width=0, tags="cover")
 
     def _on_motion(self, event) -> None:
         self.delete("hover")
@@ -621,10 +641,15 @@ class OpponentTable(Table):
         self.painter.want(("opponents", codes, size), [c for c in codes if c],
                           lambda: [artwork.fitted(c, size, folder) if c else None for c in codes], self._pictures)
 
-    def _pictures(self, pictures: list) -> None:
-        self._photos = {i: ImageTk.PhotoImage(p, master=self) for i, p in enumerate(pictures) if p is not None}
-        for i, photo in self._photos.items():
-            self.itemconfigure(f"art{i}", image=photo)
+    def _pictures(self, pictures: list) -> Iterator[None]:
+        self._photos = photos = {}
+        for i, picture in enumerate(pictures):
+            if photos is not self._photos or not self.winfo_exists():
+                return  # inzwischen andere Zeilen
+            if picture is not None:
+                photos[i] = ImageTk.PhotoImage(picture, master=self)
+                self.itemconfigure(f"art{i}", image=photos[i])
+                yield
 
     def _head(self) -> int:
         return int(self.HEADER * self.s)

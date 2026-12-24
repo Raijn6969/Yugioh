@@ -12,7 +12,8 @@ import queue
 import threading
 import time
 import tkinter as tk
-from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from functools import lru_cache
+from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps, ImageTk
@@ -107,6 +108,7 @@ def _slanted(size: Tuple[int, int], points: Sequence[Tuple[float, float]]) -> Im
     return mask.resize(size, Image.LANCZOS)
 
 
+@lru_cache(maxsize=16)
 def _ramp(width: int, start: float, end: float) -> Image.Image:
     """Eine Zeile von durchsichtig (bis start) nach voll (ab end)."""
     row = Image.new("L", (width, 1))
@@ -242,7 +244,8 @@ def _work(jobs: "queue.Queue", out: "queue.Queue", folder: str, loads: bool) -> 
 
 
 class Painter:
-    """Rechnet Bilder nebenher; deliver(Ergebnis) läuft im Tk-Thread (sofort, wenn das Bild schon fertig ist).
+    """Rechnet Bilder nebenher; deliver(Ergebnis) läuft im Tk-Thread (sofort, wenn das Bild schon fertig ist). Ist es ein
+    Generator, geht er stückweise weiter: Viele Bilder auf einmal hielten sonst laufende Bewegungen an.
     loads=False: Fehlende Karten lädt jemand anderes."""
 
     POLL_MS = 5  # läuft nur, solange gerechnet wird
@@ -252,11 +255,12 @@ class Painter:
         self._jobs: "queue.Queue" = queue.Queue()
         self._out: "queue.Queue" = queue.Queue()
         self._running = 0
+        self._steps = None  # angefangene Lieferung
         self._job = None
         self._start = None
 
     def want(self, key: Optional[tuple], codes: Sequence[str], make: Callable[[], object],
-             deliver: Callable[[object], None], later: bool = False) -> None:
+             deliver: Callable[[object], Optional[Iterator]], later: bool = False) -> None:
         """later: nicht dringend (außerhalb des Fensters) – auch ein fertiges Bild kommt erst nach und nach.
         key None: nicht aufheben (große Ergebnisse)."""
         key = key and (self.folder, *key)
@@ -265,7 +269,8 @@ class Painter:
                 self._out.put((deliver, _done[key]))
                 self._listen()
             else:
-                deliver(_done[key])
+                for _ in deliver(_done[key]) or ():
+                    pass
             return
         self._jobs.put((key, codes, make, deliver))
         if self._start is None:  # alles, was gleich noch kommt, erledigt derselbe Thread
@@ -284,14 +289,18 @@ class Painter:
 
     def _poll(self) -> None:
         self._job = None
-        until = time.perf_counter() + .006  # viele fertige Bilder auf mehrere Takte verteilen
-        while not self._out.empty() and time.perf_counter() < until:
+        until = time.perf_counter() + (.001 if motion.running(self.widget) else .006)  # auf mehrere Takte verteilen
+        while (self._steps is not None or not self._out.empty()) and time.perf_counter() < until:
+            if self._steps is not None:
+                if next(self._steps, self) is self:
+                    self._steps = None
+                continue
             item = self._out.get()
             if item is None:
                 self._running -= 1
             else:
-                item[0](item[1])
-        if self._running or not self._out.empty():
+                self._steps = item[0](item[1])
+        if self._running or self._steps is not None or not self._out.empty():
             self._job = self.widget.after(self.POLL_MS, self._poll)
 
     def close(self) -> None:

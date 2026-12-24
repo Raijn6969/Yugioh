@@ -27,7 +27,7 @@ from dark_dialog import ask_choice
 from deck_export import DeckScan, ExportedCard
 from rounded_button import RoundedButton, icon_button, shared_body
 from starter_rules import EXTRA_FRAMES
-from ui_parts import EDGE_PAD, IDLE, PRESSED, Field, ScrollFrame, add_tip, clickable, watch
+from ui_parts import (EDGE_PAD, HOVER, IDLE, PRESSED, TIP_DELAY_MS, Field, ScrollFrame, add_tip, show_tip, watch)
 from utils import parse_deck_code
 from window_style import (BG, MUTED, RADIUS, RAIL, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, WARN, font,
                           shared_font)
@@ -39,6 +39,7 @@ VISIBLE = 10            # so viele Zeilen sind nach dem Öffnen höchstens zu se
 BAND, STRIP = 300, 112  # Kartenbilder rechts in der Zeile: Breite, Streifen
 HEAD_FROM, HEAD_TO = 43, 90  # die Suche liegt im unteren Teil des Kopfbildes
 COPIED_MS = 1600        # so lange steht "Kopiert ✓" auf dem Knopf
+SHADOW = "#0f1012"      # hinter dem Decknamen
 PRESS_LIGHT = .07       # so viel heller wird eine gedrückte Zeile
 FEW_MATCHES = 5         # darunter sagt eine Winrate wenig: gedämpft anzeigen
 SHOWN = 50  # mehr Zeilen kosten spürbar Zeit; die Suche geht über alle
@@ -96,56 +97,70 @@ def when(timestamp: float, short: bool = False) -> str:
     return time.strftime("%d.%m. %H:%M" if short else "%d.%m.%Y %H:%M", time.localtime(timestamp))
 
 
-class DeckRow(tk.Canvas):
+class DeckRow:
     """Ein Deck im Verlauf: Name und Datum, rechts seine Karten als schräge Streifen und die Winrate. In Ruhe sind die
-    Bilder gedämpft, unter der Maus und gewählt voll; gewählt klappt die Zeile auf und nimmt die Deckfarbe an."""
+    Bilder gedämpft, unter der Maus und gewählt voll; gewählt klappt die Zeile auf und nimmt die Deckfarbe an.
 
-    def __init__(self, master: tk.Misc, scale: float, title: str, text: str, warn: str, rate: str, matches: int,
-                 few: bool, command: Callable[[], None], painter: artwork.Painter):
-        self.s, self.title, self.rate, self.matches, self.few = scale, title, rate, matches, few
-        self.text, self.warn = text, warn
-        super().__init__(master, bg=BG, highlightthickness=0, bd=0, height=int(ROW * scale), cursor="hand2")
-        self.selected = False
+    Alle Zeilen liegen auf einer Zeichenfläche (Elemente mit `tag`, ab Höhe `y`): Beim Aufklappen rücken die Zeilen
+    darunter in jedem Bild nach, und eigene Fenster verschiebt Tk zehnmal langsamer. Was unten übersteht, verdeckt die
+    nächste Zeile (`below`)."""
+
+    def __init__(self, canvas: tk.Canvas, scale: float, key: int, title: str, text: str, warn: str, rate: str,
+                 matches: int, few: bool, tip: str, command: Callable[[], None], painter: artwork.Painter):
+        self.canvas, self.s, self.tag, self.below = canvas, scale, f"row{key}", "floor"
+        self.title, self.rate, self.matches, self.few = title, rate, matches, few
+        self.text, self.warn, self.tip, self.command, self.painter = text, warn, tip, command, painter
+        self.y, self.height, self.width = 0, int(ROW * scale), 0
+        self.selected, self.alive = False, True
+        self.moving = False                       # klappt gerade: resize() malt das Bild je Takt einmal
         self.colors = artwork.NEUTRAL
         self.full: Optional[Image.Image] = None   # Streifen, volle Farben
         self.calm: Optional[Image.Image] = None
-        self._glow = self._open = 0.0             # 0…1: Bilder voll bzw. Zeile aufgeklappt
+        self.open = self._glow = 0.0              # 0…1: Zeile aufgeklappt bzw. Bilder voll
         self._hover = self._pressed = False
-        self._width = 0
         self._shown_glow = None
-        self._ground = self._band = self._glow_tween = self._open_tween = None
+        self._ground = self._band = self._glow_tween = None
         self._ground_picture = self._on_ground = None
-        self.painter = painter
         self.shine: Optional[foil.Shine] = None   # Folienglanz der gewählten Zeile
-        self.buttons: List[tk.Widget] = []
+        self.buttons: List[tuple] = []            # (Element, Knopf, x, y)
         self._rate_items: List[tuple] = []
-        self.bind("<Configure>", self._on_configure)
-        clickable(self, command, self._show_state)
-        self.bind("<Motion>", self._on_motion, add="+")
-        self.bind("<Leave>", lambda e: self.shine and self.shine.rest(), add="+")
-        self.bind("<Destroy>", lambda e: self.shine and self.shine.stop(), add="+")
 
     def set_picture(self, result: tuple) -> None:
         """(volle, ruhige Streifen, Deckfarben) vom Painter."""
-        if self.winfo_exists():
+        if self.alive:
             self._drop_shine()
             self.full, self.calm, self.colors = result
-            self._on_ground = None
-            self._shown_glow = None
-            if self._width:  # sonst zeichnet gleich _on_configure
+            self._on_ground = self._shown_glow = None
+            if self.width:  # sonst zeichnet gleich set_width
                 self.draw()
             self._want_shine()
+
+    def set_width(self, width: int) -> None:
+        if width != self.width:
+            self.width = width
+            self._drop_shine()
+            self.draw()
+            self._want_shine()
+
+    def drop(self) -> None:
+        """Zeile verschwindet: nichts mehr bewegen, Knöpfe weg."""
+        self.alive = False
+        self._drop_shine()
+        if self._glow_tween is not None:
+            self._glow_tween.cancel()
+        self._drop_buttons()
+        self.canvas.delete(self.tag)
 
     # ── Folienglanz ──
     def _want_shine(self) -> None:
         full, scale = self.full, self.s
-        if not self.selected or self.shine is not None or not self._width or full is None or full.getbbox() is None:
+        if not self.selected or self.shine is not None or not self.width or full is None or full.getbbox() is None:
             return
         plain, alpha = self._solid()[1], full.getchannel("A")
 
         def deliver(pictures: foil.Frames) -> None:
-            if self.winfo_exists() and self.selected and self.shine is None and self.full is full:
-                self.shine = foil.Shine(self, plain, pictures, lambda picture: self._paint_band())
+            if self.alive and self.selected and self.shine is None and self.full is full:
+                self.shine = foil.Shine(self.canvas, plain, pictures, lambda picture: self._repaint())
             else:
                 pictures.stop()
         self.painter.want(None, (), lambda: foil.Frames(
@@ -156,19 +171,24 @@ class DeckRow(tk.Canvas):
             self.shine.stop()
             self.shine = None
 
-    def _on_motion(self, event) -> None:
+    def follow(self, x: float, y: float) -> None:
+        """Maus in der Zeile (Pixel ab ihrer linken oberen Ecke)."""
         if self.shine is not None and self.selected:
-            left, top = self.coords("band")
-            self.shine.follow(event.x - round(left) + self.full.width, event.y - round(top))
+            self.shine.follow(round(x) - self.width + self.full.width, round(y) + self._hidden())
 
     # ── Zustand ──
-    def _show_state(self, state: int) -> None:
+    def show_state(self, state: int) -> None:
         """Unter der Maus volle Bilder, gedrückt hellt sich die Zeile auf (die gewählte nicht: ein Klick ändert nichts)."""
         self._hover = state != IDLE
         self._pressed = state == PRESSED and not self.selected
-        self.config(bg=motion.mix(BG, "#ffffff", PRESS_LIGHT) if self._pressed else BG)
+        self.canvas.itemconfigure(f"{self.tag}ground", fill=self._fill())
+        if self.shine is not None and state == IDLE:
+            self.shine.rest()
         self._fade()
         self._paint_band()
+
+    def _fill(self) -> str:
+        return motion.mix(BG, "#ffffff", PRESS_LIGHT) if self._pressed else BG
 
     def _fade(self) -> None:
         start, end = self._glow, float(self._hover or self.selected)
@@ -179,91 +199,114 @@ class DeckRow(tk.Canvas):
             self._glow = start + (end - start) * q
             if q >= 1 and not self.selected:
                 self._drop_shine()
-            self._paint_band()
-        self._glow_tween = motion.tween(self, motion.STANDARD, step)
+            self._repaint()
+        self._glow_tween = motion.tween(self.canvas, motion.STANDARD, step)
 
-    def select(self, on: bool, animate: bool = True) -> None:
+    def select(self, on: bool) -> None:
+        """Farben und Glanz; auf- und zuklappen lässt sie der Verlauf (resize)."""
         self.selected = on
         self._fade()
-        start, end = self._open, float(on)
-        if self._open_tween is not None:
-            self._open_tween.cancel()
         if not on:
-            for button in self.buttons:
-                button.destroy()
-            self.buttons = []
-        if on and self._width:
+            self._drop_buttons()
+        elif self.width:
             self.draw()
         self._want_shine()
 
-        def step(q: float) -> None:
-            self._open = start + (end - start) * q
-            self.config(height=int((ROW + (ROW_OPEN - ROW) * self._open) * self.s))
-            self._place()
-            if q >= 1:
-                self.draw()
-        self._open_tween = motion.tween(self, 260 if animate else 0, step)
+    def resize(self, share: float) -> None:
+        """So weit aufgeklappt (0…1)."""
+        self.open = share
+        self.height = int(ROW * self.s) + round((int(ROW_OPEN * self.s) - int(ROW * self.s)) * share)
+        self._place()
+        self._paint_band()
+
+    def move_to(self, y: int) -> None:
+        if y != self.y:
+            for tag in (self.tag, f"{self.tag}buttons") if self.buttons else (self.tag,):
+                self.canvas.move(tag, 0, y - self.y)
+            self.y = y
 
     def add_buttons(self, buttons: List[tk.Widget]) -> None:
-        """Knöpfe der gewählten Zeile (Kinder dieser Zeichenfläche), von links nach rechts."""
-        self.buttons, x, y = buttons, int(EDGE_PAD * self.s), int(69 * self.s)
+        """Knöpfe der gewählten Zeile (Kinder der Zeichenfläche), von links nach rechts."""
+        self.canvas.delete(f"{self.tag}buttons")
+        self.buttons, x, y = [], int(EDGE_PAD * self.s), int(69 * self.s)
         for button in buttons:
-            button.place(x=x, y=y)
+            item = self.canvas.create_window(x, self.y + y, window=button, anchor="nw", tags=f"{self.tag}buttons")
+            self.buttons.append((item, button, x, y))
             x += button.winfo_reqwidth() + int(7 * self.s)
+        self._place_buttons()
         self._settle()
 
+    def _drop_buttons(self) -> None:
+        self.canvas.delete(f"{self.tag}buttons")
+        for _item, button, _x, _y in self.buttons:
+            button.destroy()
+        self.buttons = []
+
     # ── Zeichnen ──
-    def _on_configure(self, event) -> None:
-        if event.width != self._width:
-            self._width = event.width
-            self._drop_shine()
-            self.draw()
-            self._want_shine()
+    def _hidden(self) -> int:
+        """So viel fehlt oben vom Bild: Es ist so hoch wie die offene Zeile."""
+        return round((int(ROW_OPEN * self.s) - self.height) * .35)
 
     def _solid(self) -> Tuple[Image.Image, Image.Image]:
         """(ruhige, volle Streifen) auf dem Grund der Zeile: ohne Durchsichtigkeit zeigt Tk sie zehnmal schneller."""
         if self._on_ground is None:
-            size, left = self.full.size, self._width - self.full.width
-            ground = (self._ground_picture.crop((left, 0, self._width, size[1])) if self._ground_picture is not None
+            size, left = self.full.size, self.width - self.full.width
+            ground = (self._ground_picture.crop((left, 0, self.width, size[1])) if self._ground_picture is not None
                       else Image.new("RGB", size, BG))
             self._on_ground = tuple(Image.composite(p.convert("RGB"), ground, p.getchannel("A"))
                                     for p in (self.calm, self.full))
         return self._on_ground
 
+    def _repaint(self) -> None:
+        if not self.moving:
+            self._paint_band()
+
     def _paint_band(self) -> None:
-        if self.full is None or not self._width:
+        if self.full is None or not self.width:
             return
         calm, plain = self._solid()
         full = self.shine.image if self.shine is not None else plain
         glow = 1 if self.selected and self.shine is not None else self._glow
-        if (glow, self._pressed, id(full)) == self._shown_glow:  # das Bild steht schon (jedes neue kostet 2 ms)
-            self.itemconfigure("band", image=self._band)
-            return
-        self._shown_glow, self._shown = (glow, self._pressed, id(full)), full  # _shown hält die id gültig
-        picture = full if glow == 1 else calm if glow == 0 else Image.blend(calm, full, glow)
-        if self._pressed:
-            picture = Image.blend(picture, Image.new("RGB", picture.size, "#ffffff"), PRESS_LIGHT)
-        if self._band is None:
-            self._band = ImageTk.PhotoImage(picture, master=self)
-        else:
-            self._band.paste(picture)
-        self.itemconfigure("band", image=self._band)
+        state = glow, self._pressed, id(full), self.height
+        if state != self._shown_glow:  # sonst steht das Bild schon
+            self._shown_glow, self._shown = state, full  # _shown hält die id gültig
+            box = 0, self._hidden(), full.width, self._hidden() + self.height
+            picture = (full.crop(box) if glow == 1 else calm.crop(box) if glow == 0 else
+                       Image.blend(calm.crop(box), full.crop(box), glow))
+            if self._pressed:
+                picture = Image.blend(picture, Image.new("RGB", picture.size, "#ffffff"), PRESS_LIGHT)
+            if self._band is None or self._band.height() != self.height:
+                self._band = ImageTk.PhotoImage(picture, master=self.canvas)
+            else:
+                self._band.paste(picture)
+        self.canvas.itemconfigure(f"{self.tag}band", image=self._band)
 
     def _place(self) -> None:
-        """Bild und Winrate halten sich beim Aufklappen am unteren Rand bzw. in der Mitte."""
-        height = int(self.cget("height"))
-        self.coords("band", self._width, -round((int(ROW_OPEN * self.s) - height) * .35))
-        self.coords("line", 0, height - 1, self._width, height - 1)
+        """Grund, Linie und Winrate folgen beim Aufklappen dem unteren Rand."""
+        c, tag, y, bottom = self.canvas, self.tag, self.y, self.y + self.height
+        c.coords(f"{tag}ground", 0, y, self.width, bottom)
+        c.coords(f"{tag}line", 0, bottom - 1, self.width, bottom - 1)
         for item, dx, dy in self._rate_items:
-            self.coords(item, self._width - dx, height - dy)
+            c.coords(item, self.width - dx, bottom - dy)
+        self._place_buttons()
+
+    def _place_buttons(self) -> None:
+        for item, button, _x, y in self.buttons:  # erst, wenn sie in die Zeile passen
+            fits = y + button.winfo_reqheight() <= self.height
+            self.canvas.itemconfigure(item, state=tk.NORMAL if fits else tk.HIDDEN)
+
+    def _new(self, kind: str, *at, part: str = "", **options) -> int:
+        """Element dieser Zeile anlegen (Koordinaten ab ihrer Oberkante)."""
+        at = [v + self.y if i % 2 else v for i, v in enumerate(at)]
+        return getattr(self.canvas, f"create_{kind}")(*at, tags=(self.tag, self.tag + part), **options)
 
     def draw(self) -> None:
-        self.delete("all")
-        s, pad = self.s, int(EDGE_PAD * self.s)
-        self._width = width = self.winfo_width() if self.winfo_width() > 1 else int(480 * s)
+        self.canvas.delete(self.tag)
+        s, pad, width = self.s, int(EDGE_PAD * self.s), self.width
         height = int(ROW_OPEN * s)
-        self._rate_items: List[tuple] = []
-        self._on_ground = self._ground_picture = None
+        self._rate_items = []
+        self._on_ground = self._ground_picture = self._shown_glow = None
+        self._new("rectangle", 0, 0, width, self.height, fill=self._fill(), width=0, part="ground")
         if self.selected:
             if glow.ON:
                 ground = glow.spots((width, height), self.colors[0], BG, (
@@ -271,61 +314,61 @@ class DeckRow(tk.Canvas):
             else:
                 ground = artwork.gradient((width, height), self.colors[1], BG, vertical=False)
             self._ground_picture = ground
-            self._ground = ImageTk.PhotoImage(ground, master=self)
-            self.create_image(0, 0, image=self._ground, anchor="nw")
-        self.create_image(width, 0, anchor="ne", tags="band")
+            self._ground = ImageTk.PhotoImage(ground, master=self.canvas)
+            self._new("image", 0, 0, image=self._ground, anchor="nw")
+        self._new("image", width, 0, anchor="ne", part="band")
         self._paint_band()
         if self.selected:
-            self.create_rectangle(0, 0, max(3, int(4 * s)), height, fill=self.colors[0], width=0)
+            self._new("rectangle", 0, 0, max(3, int(4 * s)), height, fill=self.colors[0], width=0)
         strong, small = font(SIZE_TITLE, s, bold=True), font(SIZE_SMALL, s)
         room = width - int((BAND * .8 if self.full is not None else 90) * s)
-        title = artwork.shorten(self.title, max(room, int(width * .56)), shared_font(self, strong).measure)
+        title = artwork.shorten(self.title, max(room, int(width * .56)), shared_font(self.canvas, strong).measure)
         for shadow in (1, 0):  # Schatten: der Name kann über das Bild reichen
-            self.create_text(pad + shadow, int(13 * s) + shadow, text=title, anchor="nw", font=strong,
-                             fill="#0f1012" if shadow else TEXT)
-        line = self.create_text(pad, int(37 * s), text=self.text, anchor="nw", font=small,
-                                fill=artwork.SOFT if self.selected else MUTED)
+            self._new("text", pad + shadow, int(13 * s) + shadow, text=title, anchor="nw", font=strong,
+                      fill=SHADOW if shadow else TEXT)
+        line = self._new("text", pad, int(37 * s), text=self.text, anchor="nw", font=small,
+                         fill=artwork.SOFT if self.selected else MUTED)
         if self.warn:
-            self.create_text(self.bbox(line)[2] + int(8 * s), int(37 * s), text=self.warn, anchor="nw", font=small,
-                             fill=WARN)
+            self._new("text", self.canvas.bbox(line)[2] + int(8 * s), int(37 * s), text=self.warn, anchor="nw",
+                      font=small, fill=WARN)
         self._draw_rate(strong, small)
-        self.create_line(0, 0, 0, 0, fill="#121315", tags="line")
+        self._new("line", 0, 0, 0, 0, fill="#121315", part="line")
         self._place()
         self._settle()
+        self.canvas.tag_lower(self.tag, self.below)
 
     def _draw_rate(self, strong: tuple, small: tuple) -> None:
         """Schild unten rechts: Winrate und Zahl der Matches."""
         if not self.matches:
             return
-        s = self.s
-        measure = shared_font(self, strong).measure, shared_font(self, small).measure
+        s, canvas = self.s, self.canvas
+        measure = shared_font(canvas, strong).measure, shared_font(canvas, small).measure
         text, count = self.rate, f"Winrate, {self.matches} Match{'es' if self.matches != 1 else ''}"
         w, h = measure[0](text) + measure[1](count) + int(21 * s), int(25 * s)
         x, y = int(12 * s), int(9 * s)
-        self._plate = shared_body(self, w, h, RADIUS, RAIL, RAIL, RAIL)
+        self._plate = shared_body(canvas, w, h, RADIUS, RAIL, RAIL, RAIL)
         right = x + w
         for item, dx, dy in (
-                (self.create_image(0, 0, image=self._plate, anchor="sw"), right, y),
-                (self.create_text(0, 0, text=text, font=strong, fill=MUTED if self.few else TEXT, anchor="w"),
+                (self._new("image", 0, 0, image=self._plate, anchor="sw"), right, y),
+                (self._new("text", 0, 0, text=text, font=strong, fill=MUTED if self.few else TEXT, anchor="w"),
                  right - int(8 * s), y + h // 2),
-                (self.create_text(0, 0, text=count, font=small, fill=MUTED, anchor="e"), x + int(8 * s),
+                (self._new("text", 0, 0, text=count, font=small, fill=MUTED, anchor="e"), x + int(8 * s),
                  y + h // 2)):
             self._rate_items.append((item, dx, dy))
 
     def _settle(self) -> None:
         """Ecken der Knöpfe an den Verlauf anpassen."""
-        for button in self.buttons:
-            spot = (button.winfo_x() + button.winfo_reqwidth() // 2, button.winfo_y() + button.winfo_reqheight() // 2)
-            picture = self._ground_picture
+        picture = self._ground_picture
+        for _item, button, x, y in self.buttons if picture is not None else ():
+            spot = x + button.winfo_reqwidth() // 2, y + button.winfo_reqheight() // 2
             button.set_background("#%02x%02x%02x" % picture.getpixel(
                 tuple(min(v, limit - 1) for v, limit in zip(spot, picture.size))))
 
     def texts(self) -> List[str]:
         """Alle Texte der Zeile (für Tests)."""
-        if not self.find_all():
-            self.draw()
-        return [self.itemcget(i, "text") for i in self.find_all() if self.type(i) == "text" and
-                self.itemcget(i, "fill") != "#0f1012"]
+        c = self.canvas
+        return [c.itemcget(i, "text") for i in c.find_withtag(self.tag) if c.type(i) == "text" and
+                c.itemcget(i, "fill") != SHADOW]
 
 
 class HistoryPanel:
@@ -345,6 +388,10 @@ class HistoryPanel:
         self.selected: Optional[int] = None  # id des gewählten Decks
         self.state: dict = {}                # Auswahl, Suche, Scrollstand beim Schließen (für "← Übersicht")
         self._rows_by_id: Dict[int, DeckRow] = {}
+        self.rows: List[DeckRow] = []
+        self._over: Optional[DeckRow] = None  # Zeile unter der Maus
+        self._down: Optional[DeckRow] = None  # hier wurde die Maustaste gedrückt
+        self._tip = self._tip_job = self._slide = None
         self._covers: Dict[int, List[str]] = {}  # id → Passcodes der gezeigten Karten
         self._copied_job = None
         self.s = s = max(1.0, master.winfo_screenheight() / 1080.0)
@@ -374,9 +421,136 @@ class HistoryPanel:
         self.search = self.field.entry
         watch(self.win, self.query, self._on_query_changed)
         self.action_buttons: Dict[str, tk.Widget] = {}  # Knöpfe der gewählten Zeile
-        self.area = ScrollFrame(self.win, s)
+        self.area = ScrollFrame(self.win, s, inner=False)
         self.area.pack(fill=tk.BOTH, expand=True)
-        self.canvas, self.inner = self.area.canvas, self.area.inner
+        self.canvas, self._width = self.area.canvas, self.area.expected_width
+        for event, action in (("<Configure>", self._on_configure), ("<Motion>", self._on_motion),
+                              ("<Leave>", lambda e: self._hover(None)), ("<ButtonPress-1>", self._on_press),
+                              ("<ButtonRelease-1>", self._on_release), ("<Unmap>", lambda e: self._hover(None)),
+                              ("<MouseWheel>", lambda e: self.canvas.after_idle(self._recheck)),
+                              ("<Destroy>", lambda e: self._on_destroy())):
+            self.canvas.bind(event, action, add="+")
+
+    # ── Maus ──
+    def _row_at(self, event) -> Optional[DeckRow]:
+        y = self.canvas.canvasy(event.y)
+        inside = 0 <= event.x < self.canvas.winfo_width() and 0 <= event.y < self.canvas.winfo_height()
+        return next((r for r in self.rows if r.y <= y < r.y + r.height), None) if inside else None
+
+    def _hover(self, row: Optional[DeckRow]) -> None:
+        if row is self._over:
+            return
+        old, self._over = self._over, row
+        self._hide_tip()
+        if old is not None:
+            old.show_state(IDLE)
+        self.canvas.config(cursor="hand2" if row is not None else "")
+        if row is not None and self._down in (None, row):
+            row.show_state(PRESSED if row is self._down else HOVER)
+            self._tip_job = self.canvas.after(TIP_DELAY_MS, self._show_tip, row)
+
+    def _on_motion(self, event) -> None:
+        row = self._row_at(event)
+        self._hover(row)
+        if row is not None:
+            row.follow(event.x, self.canvas.canvasy(event.y) - row.y)
+
+    def _on_press(self, event) -> None:
+        """Reagiert schon beim Drücken, gewählt wird beim Loslassen über derselben Zeile."""
+        self._hover(self._row_at(event))
+        self._hide_tip()
+        self._down = self._over
+        if self._down is not None:
+            self._down.show_state(PRESSED)
+
+    def _on_release(self, event) -> None:
+        down, self._down = self._down, None
+        if down is None:
+            return
+        row, self._over = self._row_at(event), None
+        if row is not down:
+            down.show_state(IDLE)
+        self._hover(row)
+        if row is down:
+            down.command()
+
+    def _recheck(self) -> None:
+        """Die Zeilen sind unter der ruhenden Maus weitergerückt."""
+        if self.closed:
+            return
+        x, y = self.canvas.winfo_pointerxy()
+        if self.canvas.winfo_containing(x, y) is self.canvas:
+            spot = tk.Event()
+            spot.x, spot.y = x - self.canvas.winfo_rootx(), y - self.canvas.winfo_rooty()
+            self._hover(self._row_at(spot))
+
+    def _show_tip(self, row: DeckRow) -> None:
+        self._tip_job, c = None, self.canvas
+        bottom = min(c.winfo_height(), row.y + row.height - round(c.canvasy(0)))
+        self._tip = show_tip(c, row.tip, c.winfo_rootx(), c.winfo_rooty() + bottom + int(5 * self.s), self.s)
+
+    def _hide_tip(self) -> None:
+        if self._tip_job is not None:
+            self.canvas.after_cancel(self._tip_job)
+        if self._tip is not None:
+            self._tip.destroy()
+        self._tip = self._tip_job = None
+
+    # ── Anordnung ──
+    def _on_configure(self, event) -> None:
+        if event.width != self._width:
+            self._width = event.width
+            for row in self.rows:
+                row.set_width(self._width)
+            self._arrange()
+
+    def _arrange(self) -> None:
+        """Zeilen lückenlos untereinander; die Fläche darunter verdeckt, was aus der letzten übersteht."""
+        y, width = 0, self._width
+        for row in self.rows:
+            row.move_to(y)
+            y += row.height
+        if (y, width) != self._size:
+            self._size, c = (y, width), self.canvas
+            c.coords("floor", 0, y, width, y + int(ROW_OPEN * self.s))
+            c.coords("more", width // 2, y + int((8 if self.rows else 24) * self.s))
+            c.itemconfigure("more", width=int(400 * self.s))
+            end = c.bbox("more")
+            c.config(scrollregion=(0, 0, width, max(y, end[3] + int(8 * self.s) if end else 0)))
+
+    def _unfold(self, animate: bool) -> None:
+        """Die gewählte Zeile auf, alle anderen zu: in einer Bewegung, damit alles darunter ruhig stehen bleibt."""
+        moves = [(row, row.open, float(row.selected)) for row in self.rows if row.open != row.selected]
+        if self._slide is not None:
+            self._slide.cancel()
+        for row in self.rows:
+            row.moving = row.open != row.selected
+
+        def step(q: float) -> None:
+            for row, start, end in moves:
+                row.resize(start + (end - start) * q)
+            self._arrange()
+            if q >= 1:
+                for row, _start, _end in moves:
+                    row.moving = False
+                    row.draw()
+                self._recheck()
+        self._slide = motion.tween(self.canvas, 260 if animate else 0, step)
+
+    def _on_destroy(self) -> None:
+        """Die Zeichenfläche ist schon weg: nur anhalten, was sonst weiterliefe."""
+        self._hide_tip()
+        for row in self.rows:
+            row.alive = False
+            row._drop_shine()
+
+    def _clear(self) -> None:
+        self._hide_tip()
+        if self._slide is not None:
+            self._slide.cancel()
+        for row in self.rows:
+            row.drop()
+        self.rows, self._over, self._down, self._size = [], None, None, None
 
     # ── Liste ──
     def _on_query_changed(self) -> None:
@@ -420,22 +594,28 @@ class HistoryPanel:
         else:
             error = ""
             self._show_count()
-        for child in self.inner.winfo_children():
-            child.destroy()
-        if not self.entries:
-            text = error or ("Nichts gefunden" if query else
-                             "Noch keine Decks importiert.\nJeder Import landet hier und lässt sich wiederholen.")
-            tk.Label(self.inner, text=text, fg=WARN if error else MUTED, bg=BG, font=self.font_small,
-                     wraplength=int(400 * self.s)).pack(fill=tk.X, pady=int(24 * self.s))
+        self._clear()
+        self.canvas.delete("all")
+        text = "" if self.entries else error or (
+            "Nichts gefunden" if query else
+            "Noch keine Decks importiert.\nJeder Import landet hier und lässt sich wiederholen.")
+        if len(self.entries) > SHOWN:
+            text = f"+ {len(self.entries) - SHOWN} weitere – Suche nutzen"
+        self.canvas.create_rectangle(0, 0, 0, 0, fill=BG, width=0, tags="floor")
+        if text:
+            self.canvas.create_text(0, 0, text=text, fill=WARN if error else MUTED, font=self.font_small, anchor="n",
+                                    justify=tk.CENTER, tags="more")
         shown = self.entries[:SHOWN]
         stats = self._load_details(shown)
-        self._rows_by_id = {entry.id: self._add_row(entry, stats.get(entry.name)) for entry in shown}
+        self._rows_by_id = {entry.id: self._new_row(entry, stats.get(entry.name)) for entry in shown}
         self.rows = list(self._rows_by_id.values())
+        for row, below in zip(self.rows, self.rows[1:]):
+            row.below = below.tag
+        self._arrange()
+        for row in reversed(self.rows):  # von unten: Jede Zeile legt sich unter die nächste
+            row.set_width(self._width)
         if self.selected not in self._rows_by_id:  # gewähltes Deck nicht mehr sichtbar (Suche): das oberste
             self.selected = shown[0].id if shown else None
-        if len(self.entries) > SHOWN:
-            tk.Label(self.inner, text=f"+ {len(self.entries) - SHOWN} weitere – Suche nutzen", fg=MUTED, bg=BG,
-                     font=self.font_small).pack(pady=int(8 * self.s))
         for i, (entry_id, row) in enumerate(self._rows_by_id.items()):
             self._want_picture(row, tuple(self._covers[entry_id]), later=i >= VISIBLE)
         self._paint_all(animate=False)
@@ -453,23 +633,22 @@ class HistoryPanel:
             return full, artwork.calm(full), artwork.deck_color(codes, folder)
         self.painter.want(("row", codes, size), codes, make, row.set_picture, later)
 
-    def _add_row(self, entry: HistoryEntry, stats) -> DeckRow:
+    def _new_row(self, entry: HistoryEntry, stats) -> DeckRow:
         matches = stats.matches if stats is not None else 0
         details = when(entry.imported_at) + (f", {entry.times}× importiert" if entry.times > 1 else "")
         few = 0 < matches < FEW_MATCHES
-        row = DeckRow(self.inner, self.s, entry.name, details, "mit Lücken" if entry.result != "ok" else "",
-                      f"{stats.wins / matches * 100:.0f} %" if matches else "", matches, few,
-                      command=lambda: self._select(entry.id), painter=self.painter)
-        add_tip(row, f"Erst {matches} von {FEW_MATCHES} Matches: nur eine grobe Richtung" if few else
-                f"{entry.main} Main, {entry.extra} Extra" + (f", {matches} Matches" if matches else ""), self.s)
-        row.pack(fill=tk.X)
-        return row
+        tip = (f"Erst {matches} von {FEW_MATCHES} Matches: nur eine grobe Richtung" if few else
+               f"{entry.main} Main, {entry.extra} Extra" + (f", {matches} Matches" if matches else ""))
+        return DeckRow(self.canvas, self.s, entry.id, entry.name, details, "mit Lücken" if entry.result != "ok" else "",
+                       f"{stats.wins / matches * 100:.0f} %" if matches else "", matches, few, tip,
+                       command=lambda: self._select(entry.id), painter=self.painter)
 
     def _paint_all(self, animate: bool = True) -> None:
         for entry_id, row in self._rows_by_id.items():
             if row.selected != (entry_id == self.selected):
-                row.select(entry_id == self.selected, animate)
+                row.select(entry_id == self.selected)
         self._show_selected()
+        self._unfold(animate)
 
     def _select(self, entry_id: int) -> None:
         if entry_id != self.selected:
@@ -492,9 +671,9 @@ class HistoryPanel:
         for key, label, role, action in (("Importieren", "Importieren", "primary", self._import),
                                          ("Ansehen", "Ansehen", "neutral", self._open),
                                          ("Code kopieren", "Code", "neutral", self._copy)):
-            self.action_buttons[key] = RoundedButton(row, text=label, command=lambda a=action: self._act(a), role=role,
+            self.action_buttons[key] = RoundedButton(self.canvas, text=label, command=lambda a=action: self._act(a), role=role,
                                                      font=self.font_bold, padx=int(12 * s), pady=int(5 * s))
-        delete = icon_button(row, DELETE, lambda: self._act(self._delete), s, role="danger")
+        delete = icon_button(self.canvas, DELETE, lambda: self._act(self._delete), s, role="danger")
         add_tip(self.action_buttons["Code kopieren"], "Deck-Code in die Zwischenablage", s)
         add_tip(delete, "Aus dem Verlauf löschen", s)
         self.action_buttons["Löschen"] = delete
