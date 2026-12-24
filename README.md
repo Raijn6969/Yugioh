@@ -48,8 +48,8 @@ redo it under Deck → **Optionen** → Kalibrierung (automatic or by hand).
 This gives Master Duel more time to load between actions, so the program won't click ahead
 too fast.
 
-**Colors:** Deck → **Optionen** → Programm → **Farben** offers "Standard", "Plasma-Pink"
-and "Glut". A new palette applies after a restart (there's a button for it).
+**Colors:** Deck → **Optionen** → Programm → **Farben** offers "Standard", "Plasma-Pink",
+"Glut", "Goldener Olymp", "Äther" and "Blutmond". A new palette applies after a restart (there's a button for it).
 
 **Where your data lives:** settings, the card database and logs are stored next to
 the program. If that folder is read-only (for example under `C:\Program Files`),

@@ -23,7 +23,7 @@ NEWS = (
     ("Neu", "Import zeigt den Fortschritt im Bild",
      "Das Deckbild wird farbig, während Karten eingefügt werden."),
     ("Neu", "Farben zum Aussuchen",
-     "Plasma-Pink und Glut leuchten im Dunkeln: Optionen → Programm → Farben."),
+     "Fünf leuchtende Paletten, vom goldenen Olymp bis zum Blutmond: Optionen → Programm → Farben."),
     ("Besser", "Erinnerung an die Match History",
      "Die Leiste wird gelb und sagt, wie viele Gegner-Decks fehlen."),
     ("Besser", "Klarere Meldungen",

@@ -74,8 +74,8 @@ def fitted(code: str, size: Tuple[int, int], folder: str = card_images.FOLDER) -
 
 def deck_color(codes: Sequence[str], folder: str = card_images.FOLDER) -> Tuple[str, str]:
     """(hell, dunkel): der Farbton, der diese Bilder von anderen Karten unterscheidet; die erste Karte zählt mehr."""
-    if glow.PINK:
-        return glow.PINK
+    if glow.OWN:
+        return glow.OWN
     key = (folder, *codes)
     if key in _colors:
         return _colors[key]

@@ -282,8 +282,9 @@ class ExtrasPanel:
                         self.animation_rate, command=self._on_rate_changed, caption="Bildrate", icon="\uE7F4")
         menu.add_buttons([("Starter online laden", self.load_guides, "\uEBD3")])
         menu.add_section("Programm", tint=FRAME_COLORS["monster"])
-        menu.add_choice([(label, key) for key, label in COLOR_NAMES.items()], self.colors,
-                        command=self._on_colors_changed, caption="Farben", icon="\uE790")
+        palettes = [(label, key) for key, label in COLOR_NAMES.items()]
+        for caption, part in (("Farben", palettes[:3]), ("Weitere Farben", palettes[3:])):  # eine Zeile wäre zu schmal
+            menu.add_choice(part, self.colors, command=self._on_colors_changed, caption=caption, icon="\uE790")
         menu.add_buttons([("Neu starten und Farben übernehmen", lambda: self.on_restart(), "\uE72C")],
                          visible=lambda: self.on_restart is not None and self.colors.get() != COLORS)
         menu.add_toggles([("✕ versteckt im Tray", self.close_to_tray, "\uED1A", "sonst beendet ✕ das Programm")],

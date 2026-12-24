@@ -11,8 +11,10 @@ Deck-Code), den Deck-Code zu kopieren oder es aus dem Verlauf zu löschen; der K
 import time
 import tkinter as tk
 from collections import Counter
+from functools import lru_cache
 from typing import Callable, Dict, List, Optional, Tuple
 
+import numpy as np
 from PIL import Image, ImageTk
 
 import artwork
@@ -41,6 +43,7 @@ HEAD_FROM, HEAD_TO = 43, 90  # die Suche liegt im unteren Teil des Kopfbildes
 COPIED_MS = 1600        # so lange steht "Kopiert ✓" auf dem Knopf
 SHADOW = "#0f1012"      # hinter dem Decknamen
 PRESS_LIGHT = .07       # so viel heller wird eine gedrückte Zeile
+LIGHT_MAX, LIGHT_REACH = .08, (170, 70)  # Licht unter der Maus: höchste Helligkeit, Ausdehnung
 FEW_MATCHES = 5         # darunter sagt eine Winrate wenig: gedämpft anzeigen
 SHOWN = 50  # mehr Zeilen kosten spürbar Zeit; die Suche geht über alle
 SEARCH_DELAY_MS = 150  # Erst suchen, wenn kurz nicht getippt wurde
@@ -97,9 +100,28 @@ def when(timestamp: float, short: bool = False) -> str:
     return time.strftime("%d.%m. %H:%M" if short else "%d.%m.%Y %H:%M", time.localtime(timestamp))
 
 
+@lru_cache(maxsize=2)
+def _beam(scale: float) -> Image.Image:
+    """Weicher Lichtfleck als Maske, die Maus in der Mitte."""
+    x, y = (np.exp(-(np.arange(-n, n + 1) / (reach * scale)) ** 2)
+            for reach, n in ((r, round(2.4 * r * scale)) for r in LIGHT_REACH))
+    return Image.fromarray(np.rint(np.outer(y, x) * 255).astype(np.uint8))
+
+
+@lru_cache(maxsize=64)
+def _light_color(color: str) -> str:
+    """Mitte des Lichts zur Deckfarbe: helle Farben schwächer, damit der Text darauf lesbar bleibt."""
+    strength = .42
+    if glow.ON:  # der kräftige Ton der gewählten Zeile; der helle wäre auf fast schwarzem Grund milchig
+        color, strength = "#%02x%02x%02x" % tuple(round(v) for v in glow.steps(color, BG)[2]), .9
+    shades = (motion.mix(BG, color, share) for share in np.arange(strength, 0, -.02))
+    return next(c for c in shades if artwork.luminance(Image.new("RGB", (1, 1), c)).max() <= LIGHT_MAX)
+
+
 class DeckRow:
     """Ein Deck im Verlauf: Name und Datum, rechts seine Karten als schräge Streifen und die Winrate. In Ruhe sind die
-    Bilder gedämpft, unter der Maus und gewählt voll; gewählt klappt die Zeile auf und nimmt die Deckfarbe an.
+    Bilder gedämpft, unter der Maus und gewählt voll. Unter der Maus folgt ihr ein Licht in der Deckfarbe; gewählt klappt
+    die Zeile auf und nimmt die Farbe ganz an.
 
     Alle Zeilen liegen auf einer Zeichenfläche (Elemente mit `tag`, ab Höhe `y`): Beim Aufklappen rücken die Zeilen
     darunter in jedem Bild nach, und eigene Fenster verschiebt Tk zehnmal langsamer. Was unten übersteht, verdeckt die
@@ -122,6 +144,8 @@ class DeckRow:
         self._ground = self._band = self._glow_tween = None
         self._ground_picture = self._on_ground = None
         self.shine: Optional[foil.Shine] = None   # Folienglanz der gewählten Zeile
+        self._spot: Optional[Tuple[int, int]] = None  # Licht unter der Maus (nicht in der gewählten Zeile)
+        self._light = None
         self.buttons: List[tuple] = []            # (Element, Knopf, x, y)
         self._rate_items: List[tuple] = []
 
@@ -173,8 +197,13 @@ class DeckRow:
 
     def follow(self, x: float, y: float) -> None:
         """Maus in der Zeile (Pixel ab ihrer linken oberen Ecke)."""
-        if self.shine is not None and self.selected:
-            self.shine.follow(round(x) - self.width + self.full.width, round(y) + self._hidden())
+        if self.selected:
+            if self.shine is not None:
+                self.shine.follow(round(x) - self.width + self.full.width, round(y) + self._hidden())
+        elif self._hover and motion.enabled() and (round(x), round(y)) != self._spot:
+            self._spot = round(x), round(y)
+            if not self._glow_tween.active:  # sonst zeichnet es der nächste Takt
+                self._paint_light()
 
     # ── Zustand ──
     def show_state(self, state: int) -> None:
@@ -182,10 +211,14 @@ class DeckRow:
         self._hover = state != IDLE
         self._pressed = state == PRESSED and not self.selected
         self.canvas.itemconfigure(f"{self.tag}ground", fill=self._fill())
+        self.canvas.itemconfigure(f"{self.tag}text", fill=self._text_color())
         if self.shine is not None and state == IDLE:
             self.shine.rest()
         self._fade()
-        self._paint_band()
+        self._repaint()
+
+    def _text_color(self) -> str:
+        return artwork.SOFT if self.selected or self._hover else MUTED
 
     def _fill(self) -> str:
         return motion.mix(BG, "#ffffff", PRESS_LIGHT) if self._pressed else BG
@@ -199,12 +232,14 @@ class DeckRow:
             self._glow = start + (end - start) * q
             if q >= 1 and not self.selected:
                 self._drop_shine()
+                if not end:
+                    self._spot = None
             self._repaint()
         self._glow_tween = motion.tween(self.canvas, motion.STANDARD, step)
 
     def select(self, on: bool) -> None:
         """Farben und Glanz; auf- und zuklappen lässt sie der Verlauf (resize)."""
-        self.selected = on
+        self.selected, self._spot = on, None
         self._fade()
         if not on:
             self._drop_buttons()
@@ -258,8 +293,35 @@ class DeckRow:
         return self._on_ground
 
     def _repaint(self) -> None:
-        if not self.moving:
+        if not self.moving and not self._paint_light():
             self._paint_band()
+
+    def _paint_light(self) -> bool:
+        """Weiches Licht in der Deckfarbe unter der Maus, hinter den Karten: ein Bild über die ganze Zeile, auch über
+        dem Band. False: Es leuchtet nichts."""
+        item = f"{self.tag}light"
+        if self._spot is None or not self._glow or not self.width:
+            self.canvas.itemconfigure(item, state=tk.HIDDEN)
+            return False
+        size, beam, (x, y) = (self.width, self.height), _beam(self.s), self._spot
+        left, top = beam.width // 2 - x, beam.height // 2 - y
+        color = motion.mix(BG, _light_color(self.colors[0]), self._glow)
+        picture = Image.composite(Image.new("RGB", size, color), Image.new("RGB", size, BG),
+                                  beam.crop((left, top, left + size[0], top + size[1])))
+        if self.full is not None:
+            box = 0, self._hidden(), self.full.width, self._hidden() + self.height
+            cards = self.full.crop(box)
+            if self._glow < 1:
+                cards = Image.blend(self.calm.crop(box), cards, self._glow)
+            picture.paste(cards, (self.width - cards.width, 0), cards)
+        if self._pressed:
+            picture = Image.blend(picture, Image.new("RGB", size, "#ffffff"), PRESS_LIGHT)
+        if self._light is None or (self._light.width(), self._light.height()) != size:
+            self._light = ImageTk.PhotoImage(picture, master=self.canvas)
+        else:
+            self._light.paste(picture)
+        self.canvas.itemconfigure(item, image=self._light, state=tk.NORMAL)
+        return True
 
     def _paint_band(self) -> None:
         if self.full is None or not self.width:
@@ -318,6 +380,8 @@ class DeckRow:
             self._new("image", 0, 0, image=self._ground, anchor="nw")
         self._new("image", width, 0, anchor="ne", part="band")
         self._paint_band()
+        self._new("image", 0, 0, anchor="nw", state=tk.HIDDEN, part="light")
+        self._paint_light()
         if self.selected:
             self._new("rectangle", 0, 0, max(3, int(4 * s)), height, fill=self.colors[0], width=0)
         strong, small = font(SIZE_TITLE, s, bold=True), font(SIZE_SMALL, s)
@@ -327,7 +391,7 @@ class DeckRow:
             self._new("text", pad + shadow, int(13 * s) + shadow, text=title, anchor="nw", font=strong,
                       fill=SHADOW if shadow else TEXT)
         line = self._new("text", pad, int(37 * s), text=self.text, anchor="nw", font=small,
-                         fill=artwork.SOFT if self.selected else MUTED)
+                         fill=self._text_color(), part="text")
         if self.warn:
             self._new("text", self.canvas.bbox(line)[2] + int(8 * s), int(37 * s), text=self.warn, anchor="nw",
                       font=small, fill=WARN)
@@ -482,7 +546,7 @@ class HistoryPanel:
         if self.canvas.winfo_containing(x, y) is self.canvas:
             spot = tk.Event()
             spot.x, spot.y = x - self.canvas.winfo_rootx(), y - self.canvas.winfo_rooty()
-            self._hover(self._row_at(spot))
+            self._on_motion(spot)
 
     def _show_tip(self, row: DeckRow) -> None:
         self._tip_job, c = None, self.canvas

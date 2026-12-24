@@ -37,11 +37,18 @@ DANGER = "#c93a35"      # Schließen/Löschen unter der Maus (weiß darauf ≥ 4
 # Wählbare Farbpaletten (Optionen → Farben): andere Hintergründe, dazu das Leuchten aus glow.py. Alle Module übernehmen
 # die Farben beim Laden, eine andere Palette gilt deshalb erst nach einem Neustart.
 COLORS_KEY = "COLORS"
-COLOR_NAMES = {"standard": "Standard", "plasma": "Plasma-Pink", "glut": "Glut"}
+COLOR_NAMES = {"standard": "Standard", "plasma": "Plasma-Pink", "glut": "Glut", "olymp": "Goldener Olymp",
+               "aether": "Äther", "blutmond": "Blutmond"}
 _GROUNDS = {"plasma": dict(BG="#14040d", RAIL="#0c0207", PANEL="#270b1b", HIGHLIGHT="#3d142b", TRACK="#50263b",
                            EDGE="#96627c", LINE="#30101f", MUTED="#bba5b0", INK="#14040d"),
             "glut": dict(BG="#151117", RAIL="#0d0a0f", PANEL="#251e29", HIGHLIGHT="#372e3c", TRACK="#483e4e",
-                         EDGE="#83778c", LINE="#2a222f", MUTED="#aca4b1", INK="#0d0a0f")}
+                         EDGE="#83778c", LINE="#2a222f", MUTED="#aca4b1", INK="#0d0a0f"),
+            "olymp": dict(BG="#0c0a13", RAIL="#07060b", PANEL="#1c1729", HIGHLIGHT="#2c2440", TRACK="#41375a",
+                          EDGE="#80749b", LINE="#201a2f", MUTED="#aea6c2", INK="#120c02"),
+            "aether": dict(BG="#060c17", RAIL="#03070e", PANEL="#0f1c30", HIGHLIGHT="#182b48", TRACK="#27405f",
+                           EDGE="#5f7ea3", LINE="#11203a", MUTED="#9db0c8", INK="#04101c"),
+            "blutmond": dict(BG="#12060b", RAIL="#0a0306", PANEL="#281019", HIGHLIGHT="#3e1926", TRACK="#532839",
+                             EDGE="#9a6375", LINE="#2d111b", MUTED="#bfa5ac", INK="#16040a")}
 
 
 def _saved_colors() -> str:
@@ -69,8 +76,12 @@ ROLES = {"primary": (TEXT, INK, TEXT, "#ffffff"), "neutral": (PANEL, TEXT, EDGE,
          "active": (HIGHLIGHT, TEXT, TEXT, TRACK), "danger": (PANEL, TEXT, EDGE, DANGER),
          "quiet": (BG, MUTED, BG, DANGER)}
 PRIMARY_END = ""       # Hauptknopf läuft nach rechts in diese Farbe aus
-if COLORS == "plasma":
-    ROLES["primary"], PRIMARY_END = ("#e0005c", "#ffffff", "#ff5c9a", "#e6065f"), "#7d0039"
+_PRIMARY = {"plasma": (("#e0005c", "#ffffff", "#ff5c9a", "#e6065f"), "#7d0039"),
+            "olymp": (("#ffd700", INK, "#ffe766", "#ffe14d"), "#ffa500"),
+            "aether": (("#5ce1e6", INK, "#a4f1f4", "#83ebef"), "#00a8ff"),
+            "blutmond": (("#ff4d6d", INK, "#ff8ba0", "#ff6b86"), "#ff9e00")}
+if COLORS in _PRIMARY:
+    ROLES["primary"], PRIMARY_END = _PRIMARY[COLORS]
 
 # Schrift: Franklin Gothic Medium für Namen, Zahlen und Knöpfe, Segoe UI für Erklärungen – beide in jedem Windows.
 # Größen in pt bei 1080p (× Maßstab s); nur diese Stufen verwenden

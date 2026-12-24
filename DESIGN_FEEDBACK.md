@@ -27,8 +27,9 @@ Stand: 24.12.2026
 - Dunkel, in allen Fenstern gleich, auch in Meldungen, Menüs und Scrollleisten.
 - Grün, Blau, Gelb und Rot haben feste Bedeutungen und sind keine Dekoration.
 - Die Farbe des Decks prägt Köpfe, Verlauf und Leiste.
-- Weiche Farbübergänge und Leuchten gefallen, aber nur als Wahl: „Plasma-Pink“ und „Glut“ stehen in den Optionen,
-  „Standard“ bleibt die Voreinstellung.
+- Weiche Farbübergänge und Leuchten gefallen, aber nur als Wahl: „Plasma-Pink“, „Glut“, „Goldener Olymp“, „Äther“ und
+  „Blutmond“ stehen in den Optionen, „Standard“ bleibt die Voreinstellung.
+- Im Verlauf folgt der Maus ein weiches Licht in der Deckfarbe; der Text darauf bleibt gut lesbar (Kontrast ≥ 4,5).
 
 ### Tray-Menü
 - Nur Symbole, keine Kartenbilder, keine kräftigen Farben.
@@ -113,11 +114,11 @@ Stand: 24.12.2026
   Wunsch: Hinweis über dem Deck im Duell-Menü, bis der Deck-Editor einmal offen war (Vorbild untapped.gg).
 - **24.12.2026** 144 Hz „bitte hinkriegen“, also auch beim Öffnen der Ansichten und beim Klick im Verlauf. Danach Vorschläge,
   was sich von den Mandifip-Designs (`C:\Designs\Vorlagen\Mandifip`) sinnvoll einbauen lässt.
+- **24.12.2026** Mandifip-Vorschläge: „dein vorschlag ist nice“. Eingebaut: Paletten „Goldener Olymp“, „Äther“, „Blutmond“
+  und das Licht unter der Maus im Verlauf. Nicht eingebaut: Goldschrift, zwei Ringe für die Winrate.
 
 ## Offen
 
-- Mandifip-Vorschläge vom 24.12.2026 (`C:\Designs\MD-Importer-Entwuerfe\Mandifip_*.png`), Wahl steht aus: Paletten „Goldener Olymp“,
-  „Äther“, „Blutmond“; A Goldschrift, B zwei Ringe für die Winrate, C Licht unter der Maus.
 - Referenzen für starke Yu-Gi-Oh-Designs: `C:\Designs\Yugioh_Referenzen.md`; die besten sollen in einen Design-Skill (B, Folienglanz,
   ist eingebaut; Auswahl aus A und C–F offen).
 - React Bits und Canvas UI liegen als Ideenquelle in `C:\Designs\Bibliotheken` (Web-Code, nicht direkt in Tkinter

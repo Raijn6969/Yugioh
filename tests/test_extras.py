@@ -12,7 +12,7 @@ import unittest
 import weakref
 from unittest import mock
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageTk
 
 import card_stats
 import deck_analysis
@@ -24,6 +24,7 @@ from card_stats import CardInfo, CardStatsDB, HandtrapInfo, StarterInfo, deck_ar
 from draw_odds import p_at_least, p_exactly
 from handtrap_rules import classify_handtrap
 from starter_rules import classify
+from window_style import COLOR_NAMES
 
 try:
     import tkinter as tk
@@ -1079,6 +1080,40 @@ class ExtrasPanelTest(unittest.TestCase):
         self.pump(0.4)
         self.assertEqual((history._over, second._glow, history._tip), (None, 0.0, None))
 
+    def test_history_light_follows_the_mouse_except_on_the_selected_deck(self):
+        for i in range(3):
+            self.db.add_history(f"#main\n{i + 1}\n", [str(i + 1)], now=i + 1)
+        self.open("Verlauf")
+        history, canvas = self.panel.history, self.panel.history.canvas
+        self.pump(0.4)
+        first, second, third = history.rows
+
+        def lit(row):
+            return canvas.itemcget(f"{row.tag}light", "state") == "normal"
+
+        def move(x, y):
+            canvas.event_generate("<Motion>", x=x, y=y)
+        move(60, second.y + 20)
+        self.pump(0.4)
+        self.assertEqual([lit(r) for r in history.rows], [False, True, False])
+        light = ImageTk.getimage(second._light).convert("L")
+        self.assertGreater(light.getpixel((60, 20)), light.getpixel((second.width - 5, 20)) + 20)
+        move(200, second.y + 20)  # sofort, ohne auf ein Bild zu warten
+        light = ImageTk.getimage(second._light).convert("L")
+        self.assertGreater(light.getpixel((200, 20)), light.getpixel((5, 20)) + 20)
+        move(200, first.y + 20)   # die gewählte Zeile hat schon Farbe und Folienglanz
+        self.pump(0.4)
+        self.assertEqual([lit(r) for r in history.rows], [False] * 3)
+        move(60, third.y + 20)
+        self.pump(0.4)
+        history._select(history.entries[2].id)
+        self.assertFalse(lit(third))
+        self.pump(0.5)
+        motion.set_enabled(False)
+        self.addCleanup(motion.set_enabled, True)
+        move(60, second.y + 20)
+        self.assertEqual((lit(second), second._glow), (False, 1.0))
+
     def test_history_buttons_act_on_selected_deck_and_search_clears_selection(self):
         copied, ids = [], []
         self.panel.on_copy_code = copied.append
@@ -1497,8 +1532,11 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertEqual(set(view.toggles), {"Hover-Scan", "Chancen für den 2. Zug", "Animation", "Mit Windows starten"})
         self.assertEqual(set(view.buttons), {"Starter online laden", "Automatisch", "Von Hand"})
         self.assertEqual(set(view.choices), {"Speicher lesen", "Texterkennung", "Schnell", "Normal", "Langsam",
-                                             "Auto", "60 Hz", "90 Hz", "120 Hz", "144 Hz", "Standard", "Plasma-Pink",
-                                             "Glut"})
+                                             "Auto", "60 Hz", "90 Hz", "120 Hz", "144 Hz", *COLOR_NAMES.values()})
+        for line in view.lines:  # kein Umschalter verdeckt seine Beschriftung
+            boxes = [line.bbox(i) for i in line.find_all() if line.type(i) == "text"]
+            if line.type(line.control) == "window":
+                self.assertLess(max(box[2] for box in boxes), line.bbox(line.control)[0])
         self.addCleanup(motion.set_rate, "auto")
         view.choices["120 Hz"].invoke("120")
         self.assertEqual(self.panel.settings[motion.RATE_KEY], "120")
@@ -1535,6 +1573,9 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertTrue(view.is_open)
         view.invoke(label)
         self.assertEqual(restarts, [True])
+        view.choices["Blutmond"].invoke("blutmond")   # zweite Zeile: nur dort sitzt jetzt die Marke
+        self.assertEqual((saved[-1]["COLORS"], view.choices["Blutmond"].value), ("blutmond", "blutmond"))
+        self.assertEqual(view.choices["Glut"]._mark, [0.0, 0.0])
         view.choices["Standard"].invoke("standard")   # die Farben, die gerade laufen: nichts zu übernehmen
         self.assertNotIn(label, view.buttons)
 

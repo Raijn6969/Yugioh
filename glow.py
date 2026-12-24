@@ -1,7 +1,7 @@
 """
-Leuchten der Farbpaletten „Plasma-Pink“ und „Glut“ (window_style.COLORS): heller Kern → kräftige Farbe → tiefer Ton →
-Hintergrund. Glut nimmt die Farbe des Decks, Plasma-Pink immer dieselbe. In der Palette „Standard“ (ON = False)
-zeichnen alle Stellen wie bisher. Gerechnet wird mit numpy; ein leichtes Rauschen verhindert sichtbare Stufen.
+Leuchten der Farbpaletten (window_style.COLORS): heller Kern → kräftige Farbe → tiefer Ton → Hintergrund. „Glut“ nimmt
+die Farbe des Decks, die übrigen haben eine eigene (OWN). In der Palette „Standard“ (ON = False) zeichnen alle Stellen
+wie bisher. Gerechnet wird mit numpy; ein leichtes Rauschen verhindert sichtbare Stufen.
 """
 
 import colorsys
@@ -14,8 +14,12 @@ from PIL import Image, ImageDraw, ImageFilter
 from window_style import COLORS
 
 ON = COLORS != "standard"
-PINK = ("#ff6fa8", "#4a0222") if COLORS == "plasma" else None  # (hell, dunkel) statt der Deckfarbe
-PINK_STEPS = ((56, 4, 28), (138, 1, 58), (255, 0, 104), (255, 138, 184))
+OWN = {"plasma": ("#ff6fa8", "#4a0222"), "olymp": ("#ffd84a", "#3a2350"), "aether": ("#5ce1e6", "#06325c"),
+       "blutmond": ("#ff6a7f", "#5a0a22")}.get(COLORS)  # (hell, dunkel) statt der Deckfarbe
+OWN_STEPS = {"plasma": ((56, 4, 28), (138, 1, 58), (255, 0, 104), (255, 138, 184)),
+             "olymp": ((44, 16, 74), (112, 52, 78), (240, 166, 10), (255, 232, 130)),
+             "aether": ((4, 30, 66), (0, 80, 157), (0, 168, 255), (140, 236, 242)),
+             "blutmond": ((62, 6, 24), (150, 10, 46), (255, 62, 70), (255, 178, 84))}.get(COLORS)
 AT = (0, .22, .48, .8, 1)                # Stärke des Leuchtens, zu der die fünf Farben gehören
 SMOOTH = 3                               # Vergrößerung für glatte Rundungen
 Spot = Tuple[float, float, float, float, float]  # Mitte x/y, Ausdehnung x/y, Stärke
@@ -27,8 +31,8 @@ def _rgb(color: str) -> tuple:
 
 def steps(hot: str, ground: str) -> List[tuple]:
     """Die fünf Farben vom Hintergrund bis zum Kern; außen rückt der Farbton ein wenig weiter."""
-    if PINK:
-        return [_rgb(ground), *PINK_STEPS]
+    if OWN:
+        return [_rgb(ground), *OWN_STEPS]
     hue, _, strength = colorsys.rgb_to_hls(*(v / 255 for v in _rgb(hot)))
     share = 1 if strength > .2 else .15  # graue Decks glimmen grau
     return [_rgb(ground)] + [tuple(v * 255 for v in colorsys.hls_to_rgb((hue + shift) % 1, light, full * share))

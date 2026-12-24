@@ -2,12 +2,15 @@
 import importlib.util
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import tkinter as tk
 import unittest
 from unittest import mock
 
 import app_paths
+import artwork
 import glow
 import window_style
 
@@ -51,7 +54,22 @@ class PaletteTest(unittest.TestCase):
                     self.assertGreaterEqual(contrast(color, ground), 4.5, (name, color, ground))
                 self.assertGreaterEqual(contrast(style.EDGE, ground), 3, (name, ground))
             fill, ink, _, hover = style.ROLES["primary"]
-            self.assertGreaterEqual(min(contrast(ink, fill), contrast(ink, hover)), 4.5, name)
+            for ground in (fill, hover, style.PRIMARY_END or fill):
+                self.assertGreaterEqual(contrast(ink, ground), 4.5, (name, ground))
+
+    def test_every_palette_starts_glows_and_keeps_text_readable_in_the_light_under_the_mouse(self):
+        code = ("import colorsys, tests, artwork, glow, window_style as w; from tests.test_glow import contrast; "
+                "from history_panel import _light_color; hues = [glow.OWN[0]] if glow.OWN else [artwork.NEUTRAL[0]] + ["
+                "'#%02x%02x%02x' % tuple(round(v * 255) for v in colorsys.hls_to_rgb((i + .5) / 24, .68, .62)) "
+                "for i in range(24)]; "
+                "image = artwork.paint(artwork.Look((), 60), 300, 1.0)[0]; "
+                "print(w.COLORS, glow.ON, len(glow.steps('#40c0c0', w.BG)), len(set(image.getdata())) > 10, "
+                "artwork.deck_color(()) == (glow.OWN or artwork.NEUTRAL), "
+                "min(contrast(c, _light_color(hue)) for hue in hues for c in (w.TEXT, w.WARN, artwork.SOFT)) >= 4.5)")
+        for name in window_style.COLOR_NAMES:
+            run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                                 cwd=os.path.dirname(window_style.__file__), env={**os.environ, "MD_COLORS": name})
+            self.assertEqual(run.stdout.split(), [name, str(name != "standard"), "5", "True", "True", "True"], run.stderr)
 
 
 class GlowTest(unittest.TestCase):
@@ -64,7 +82,6 @@ class GlowTest(unittest.TestCase):
         from options_view import OptionsView
         from ui_parts import Meter
         from winrate_parts import TrendChart
-        import artwork
         root = tk.Tk()
         self.addCleanup(root.destroy)
         errors = []
