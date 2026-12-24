@@ -1230,21 +1230,44 @@ class ExtrasPanelTest(unittest.TestCase):
         rail = self.panel.rail
         rail._on_enter(None)
         self.pump(0.6)
-        self.assertEqual(int(rail.cget("width")), rail.open_width)
-        rail._on_leave(None)
+        names = rail.open_width - rail._split
+        self.assertEqual((rail._fly.state(), rail._fly.winfo_width()), ("normal", names))
+        self.assertEqual(rail._fly.winfo_rootx(), rail.winfo_rootx() + rail._split)
+        self.assertEqual(rail.winfo_width(), rail.closed_width)  # die Ansicht darunter wird nie neu gezeichnet
+        # Zwischen Symbolen und Namen hin und her bleibt sie offen
+        rail._on_leave(mock.Mock(widget=rail, x=rail._split, y=60))
+        rail._on_leave(mock.Mock(widget=rail._names, x=-1, y=60))
+        self.pump(0.3)
+        self.assertEqual(rail._open, 1.0)
+        for x, y in ((names, 60), (20, 0), (20, rail._height - 1)):  # rechts, oben und unten hinaus
+            rail._unfold(1.0)
+            self.pump(0.3)
+            rail._on_leave(mock.Mock(widget=rail._names, x=x, y=y))
+            self.pump(0.3)
+            self.assertEqual((rail._open, rail._fly.state()), (0.0, "withdrawn"))
+
+    def test_rail_names_disappear_with_the_window(self):
+        rail = self.panel.rail
+        rail._unfold(1.0)
         self.pump(0.4)
-        self.assertEqual(int(rail.cget("width")), rail.closed_width)
+        self.panel.set_visible(False)  # Alt+Tab
+        self.root.update()
+        self.assertEqual((rail._open, rail._fly.state()), (0.0, "withdrawn"))
+        self.panel.set_visible(True)
+        rail._unfold(1.0)
+        self.pump(0.4)
+        self.assertEqual(rail._fly.state(), "normal")
 
     def test_rail_names_never_lie_on_the_bright_mark(self):
         rail = self.panel.rail
         rail.select("Matchup")
         self.pump(0.4)
+        rail._build_fly()
         names = [f"name{i}" for i in range(len(rail.items))]
-        self.assertEqual({rail.itemcget(n, "state") for n in names}, {"hidden"})
-        mark_end = int(6 * rail.s) + int(rail.TILE * rail.s)
+        self.assertEqual({rail._names.itemcget(n, "state") for n in names}, {"hidden"})
         for rail._open in (0.05, 0.3, 1.0):
-            rail._place_names()
-            self.assertTrue(all(rail.coords(n)[0] >= mark_end for n in names))
+            rail._place_names()  # das Fenster mit den Namen beginnt hinter der Marke, sonst fehlte ihr Anfang
+            self.assertTrue(all(rail._names.coords(n)[0] >= 0 for n in names))
 
     def test_rail_opens_again_after_a_click_when_the_mouse_moves_on(self):
         rail = self.panel.rail
@@ -1257,7 +1280,7 @@ class ExtrasPanelTest(unittest.TestCase):
         while rail._open < 1 and time.time() < end:
             self.root.update()
             time.sleep(0.01)
-        self.assertEqual(int(rail.cget("width")), rail.open_width)
+        self.assertEqual(rail._current_width(), rail.open_width)
 
     def test_combos_need_a_scan_and_replace_staples(self):
         import mdm_combos
@@ -1860,12 +1883,15 @@ class RailTest(unittest.TestCase):
 
         # Aufgeklappt: aktive Pill, Hover-Pill und beide Trennlinien wachsen über die volle Breite mit
         rail._unfold(1.0)
-        self.assertEqual(int(rail.cget("width")), rail.open_width)
+        self.assertEqual(rail._current_width(), rail.open_width)
         self.assertEqual(rail._images["mark"].width(), rail.open_width - 12)
         self.assertEqual(rail._images["hover"].width(), rail.open_width - 12)
         open_divs = [rail.coords(item) for item in rail.find_withtag("divider")]
         self.assertEqual(len(open_divs), 2)
         self.assertTrue(all(x2 == rail.open_width - 12 for _, _, x2, _ in open_divs))
+        for tag in ("mark", "hover", "divider"):  # dieselben Flächen und Linien laufen im Fenster mit den Namen weiter
+            self.assertEqual([v - (0 if i % 2 else rail._split) for i, v in enumerate(rail.coords(tag))],
+                             rail._names.coords(tag))
 
     def test_active_differs_clearly_from_hover_and_inactive(self):
         from window_style import FONT, FONT_STRONG, MUTED, TEXT
@@ -1876,31 +1902,33 @@ class RailTest(unittest.TestCase):
         # Aktiv ("Deck" = Index 0): linker Indikator sichtbar, fette Schrift, TEXT-Farbe
         self.assertEqual(rail.itemcget("mark", "state"), "normal")
         self.assertEqual(rail.itemcget("mark_bar", "state"), "normal")
-        self.assertIn(FONT_STRONG, rail.itemcget("name0", "font"))
-        self.assertEqual(rail.itemcget("name0", "fill"), TEXT)
+        names = rail._names
+        self.assertIn(FONT_STRONG, names.itemcget("name0", "font"))
+        self.assertEqual(names.itemcget("name0", "fill"), TEXT)
         self.assertEqual(rail.itemcget("icon0", "fill"), TEXT)
 
         # Hover ("Side" = Index 2): ruhigere Hover-Pill, reguläre Schrift, weichere Farbe als Aktiv
         self.assertEqual(rail.itemcget("hover", "state"), "normal")
-        self.assertIn(FONT, rail.itemcget("name2", "font"))
-        self.assertNotIn(FONT_STRONG, rail.itemcget("name2", "font"))
-        self.assertEqual(rail.itemcget("name2", "fill"), rail._hover_fg)
-        self.assertNotEqual(rail.itemcget("name2", "fill"), TEXT)
-        self.assertNotEqual(rail.itemcget("name2", "fill"), MUTED)
+        self.assertIn(FONT, names.itemcget("name2", "font"))
+        self.assertNotIn(FONT_STRONG, names.itemcget("name2", "font"))
+        self.assertEqual(names.itemcget("name2", "fill"), rail._hover_fg)
+        self.assertNotEqual(names.itemcget("name2", "fill"), TEXT)
+        self.assertNotEqual(names.itemcget("name2", "fill"), MUTED)
 
         # Inaktiv ("Combos" = Index 1): reguläre Schrift, gedämpfte Farbe
-        self.assertIn(FONT, rail.itemcget("name1", "font"))
-        self.assertEqual(rail.itemcget("name1", "fill"), MUTED)
+        self.assertIn(FONT, names.itemcget("name1", "font"))
+        self.assertEqual(names.itemcget("name1", "fill"), MUTED)
 
         # Hover auf aktivem Punkt blendet die Hover-Pill aus
         rail._set_hover("Deck")
         self.assertEqual(rail.itemcget("hover", "state"), "hidden")
 
-    def test_edge_switches_from_seam_to_shadow_when_unfolded(self):
+    def test_edge_moves_to_the_names_when_unfolded(self):
         rail = self.rail
         self.assertEqual(len(rail.find_withtag("edge")), 1)
         rail._unfold(1.0)
-        self.assertEqual(len(rail.find_withtag("edge")), 2)
+        self.assertEqual(len(rail.find_withtag("edge")), 0)
+        self.assertEqual(rail._names.coords("edge")[0], rail.open_width - rail._split - 1)
         rail._unfold(0.0)
         self.assertEqual(len(rail.find_withtag("edge")), 1)
 

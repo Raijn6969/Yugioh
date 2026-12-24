@@ -19,7 +19,7 @@ import glow
 import motion
 from rounded_button import SUPERSAMPLE, shared_body
 from ui_parts import HOVER, IDLE, ScrollFrame, Segment, Toggle, clickable
-from window_style import (BG, HIGHLIGHT, MUTED, PANEL, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT,
+from window_style import (BG, HIGHLIGHT, MUTED, PANEL, PRIMARY_END, ROLES, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT,
                           TRACK, font, icon_font, shared_font)
 
 ROW, ROW_HINT, HEAD_PAD = 37, 46, (8, 5)        # Zeile ohne/mit Erklärung, Luft um die Abschnitts-Überschrift
@@ -56,10 +56,12 @@ class Line(tk.Canvas):
     Zeichenfläche), sonst ein Pfeil."""
 
     def __init__(self, master: tk.Misc, scale: float, height: int, top: int, total: int, tint: str, icon: str,
-                 label: str, hint: str = "", command: Optional[Callable] = None, light: str = TEXT):
+                 label: str, hint: str = "", command: Optional[Callable] = None, light: str = TEXT,
+                 primary: bool = False):
         super().__init__(master, height=height, bg=BG, highlightthickness=0, bd=0, cursor="hand2" if command else "")
         self.s, self.h, self.top, self.total, self.invoke = scale, height, top, total, command
-        self.state, self.toggle = IDLE, None
+        self.state, self.toggle, self.primary = IDLE, None, primary
+        text_color, hint_color = (ROLES["primary"][1],) * 2 if primary else (TEXT, MUTED)
         self.light, self._glow = light, None    # leuchtende Paletten: Farbe, (Schlüssel, Bild der Fläche)
         s, mid, text_x = scale, height // 2, int(TEXT_X * scale)
         self.ground = self.create_image(0, -top, anchor="nw")
@@ -70,10 +72,12 @@ class Line(tk.Canvas):
         self.card = self.create_image(int(CARD_X * s), card_y, anchor="nw")
         self.create_text(int(CARD_X * s) + int(CARD[0] * s) // 2, card_y + int(PICTURE_Y * s), text=icon,
                          fill="#ffffff", font=icon_font(SIZE_SMALL - 1, s))
-        self.create_text(text_x, mid - int(8 * s) if hint else mid, text=label, anchor="w", fill=TEXT,
+        self.create_text(text_x, mid - int(8 * s) if hint else mid, text=label, anchor="w",
+                         fill=text_color,
                          font=font(SIZE_TEXT, s, bold=True))
         if hint:
-            self.create_text(text_x, mid + int(9 * s), text=hint, anchor="w", fill=MUTED, font=font(SIZE_SMALL, s))
+            self.create_text(text_x, mid + int(9 * s), text=hint, anchor="w", fill=hint_color,
+                             font=font(SIZE_SMALL, s))
         self.control = self.arrow = None
         if command:
             clickable(self, command, self.show)
@@ -100,8 +104,11 @@ class Line(tk.Canvas):
         fill = FILL if state == IDLE else HIGHLIGHT if state == HOVER else TRACK
         inset, radius = int(3 * s), int(6 * s)
         body = self._glowing(width) if glow.ON else shared_body(self, width, self.total, int(8 * s), FILL, BORDER, BG)
-        mark = "" if state == IDLE else shared_body(self, width - 2 * inset, self.h - 2 * inset, radius, fill, fill,
-                                                    FILL)
+        end = ""
+        if self.primary:  # wie der Hauptknopf anderer Ansichten
+            fill, end = ROLES["primary"][0 if state == IDLE else 3], PRIMARY_END
+        mark = "" if fill == FILL else shared_body(self, width - 2 * inset, self.h - 2 * inset, radius, fill, fill,
+                                                   FILL, end=end)
         self._images = body, mark
         for item, image in ((self.ground, body), (self.card, self._cards[state != IDLE]), (self.mark, mark)):
             self.itemconfigure(item, image=image)
@@ -111,7 +118,8 @@ class Line(tk.Canvas):
         if self.toggle is not None:
             self.toggle.set_background(fill)
         if self.arrow is not None:
-            self.itemconfigure(self.arrow, fill=MUTED if state == IDLE else TEXT)
+            self.itemconfigure(self.arrow, fill=ROLES["primary"][1] if self.primary else MUTED if state == IDLE
+                               else TEXT)
 
     def _glowing(self, width: int) -> ImageTk.PhotoImage:
         if self._glow is None or self._glow[0] != (width, self.light):
@@ -149,10 +157,10 @@ class OptionsView:
         """An/Aus-Schalter untereinander: [(Beschriftung, Variable, Symbol[, Erklärung])]."""
         self.rows.append({"kind": "toggles", "items": list(toggles), "command": command, "visible": visible})
 
-    def add_buttons(self, actions: Sequence[Tuple[str, Callable, str]],
-                    visible: Optional[Callable[[], bool]] = None) -> None:
-        """Aktionen: [(Beschriftung, Funktion, Symbol)]."""
-        self.rows.append({"kind": "buttons", "items": list(actions), "visible": visible})
+    def add_buttons(self, actions: Sequence[tuple], visible: Optional[Callable[[], bool]] = None,
+                    primary: bool = False) -> None:
+        """Aktionen: [(Beschriftung, Funktion, Symbol[, Erklärung])]. primary: auffällig wie ein Hauptknopf."""
+        self.rows.append({"kind": "buttons", "items": list(actions), "visible": visible, "primary": primary})
 
     def set_light(self, color: str) -> None:
         """Deckfarbe für leuchtende Paletten."""
@@ -245,7 +253,8 @@ class OptionsView:
         for (row, label, icon, hint), height in zip(entries, heights):
             kind = row["kind"]
             line = Line(body, s, height, top, sum(heights), section["tint"], icon, label, hint,
-                        None if kind == "choice" else lambda label=label: self.invoke(label), self.light)
+                        None if kind == "choice" else lambda label=label: self.invoke(label), self.light,
+                        row.get("primary", False))
             self.lines.append(line)
             top += height
             if kind == "choice":

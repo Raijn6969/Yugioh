@@ -116,6 +116,9 @@ Stand: 24.12.2026
   was sich von den Mandifip-Designs (`C:\Designs\Vorlagen\Mandifip`) sinnvoll einbauen lässt.
 - **24.12.2026** Mandifip-Vorschläge: „dein vorschlag ist nice“. Eingebaut: Paletten „Goldener Olymp“, „Äther“, „Blutmond“
   und das Licht unter der Maus im Verlauf. Nicht eingebaut: Goldschrift, zwei Ringe für die Winrate.
+- **24.12.2026** Symbolleiste, die mit den Namen aufklappt: „sehr cool, aber nicht flüssig genug“. Die Namen stehen jetzt in einem
+  eigenen Fenster, die Ansicht darunter wird nicht mehr neu gezeichnet. „Plasma-Pink funktioniert maybe nicht?“: Der nötige
+  Neustart war zu unauffällig, seine Zeile in den Optionen sieht jetzt aus wie ein Hauptknopf.
 
 ## Offen
 

@@ -285,7 +285,8 @@ class ExtrasPanel:
         palettes = [(label, key) for key, label in COLOR_NAMES.items()]
         for caption, part in (("Farben", palettes[:3]), ("Weitere Farben", palettes[3:])):  # eine Zeile wäre zu schmal
             menu.add_choice(part, self.colors, command=self._on_colors_changed, caption=caption, icon="\uE790")
-        menu.add_buttons([("Neu starten und Farben übernehmen", lambda: self.on_restart(), "\uE72C")],
+        menu.add_buttons([("Neu starten und Farben übernehmen", lambda: self.on_restart(), "\uE72C",
+                           "erst danach ist die neue Palette zu sehen")], primary=True,
                          visible=lambda: self.on_restart is not None and self.colors.get() != COLORS)
         menu.add_toggles([("✕ versteckt im Tray", self.close_to_tray, "\uED1A", "sonst beendet ✕ das Programm")],
                          command=self._on_close_to_tray_changed, visible=lambda: self.has_tray)
@@ -1183,6 +1184,7 @@ class ExtrasPanel:
             pass
         if not visible:
             self._set_hover(None)
+            self.rail.fold()
 
     def close(self) -> None:
         if self.closed:
