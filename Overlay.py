@@ -572,7 +572,7 @@ class MasterDuelImporter:
             return False
 
     def _check_window_focus(self):
-        """Loop, der alle 300ms prüft, welches Fenster in Windows gerade vorne liegt."""
+        """Loop, der alle 300ms prüft, welches Fenster in Windows gerade vorne liegt (vor dem ersten Erscheinen öfter)."""
         self.hang_watch.beat()
         try:
             self._check_md_started()
@@ -621,7 +621,8 @@ class MasterDuelImporter:
                 self._focus_errors.add(type(e).__name__)
                 dlog(f"[FOKUS] Fehler in der Fokus-Prüfung (weitere gleicher Art nicht):\n{traceback.format_exc()}")
         finally:
-            self._after_ids["focus"] = self.root.after(300, self._check_window_focus)
+            soon = self.editor_watch.md_front and self.editor_watch.fast
+            self._after_ids["focus"] = self.root.after(50 if soon else 300, self._check_window_focus)
 
     def _own_window_over_header(self) -> bool:
         """Liegt ein eigenes, sichtbares Fenster (außer dem Overlay) über der Überschrift "Main Deck"?"""

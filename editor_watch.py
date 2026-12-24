@@ -24,13 +24,16 @@ from auto_calibration import deck_editor_visible
 from debug_log import dlog_changed
 
 CHECK_INTERVAL = 0.4    # Sekunden zwischen zwei Prüfungen
+FAST_INTERVAL = 0.15    # … solange das Overlay noch auf sein erstes Erscheinen wartet, höchstens FAST_TIME lang
+FAST_TIME = 5.0
 OCR_INTERVAL = 1.0      # höchstens so oft Texterkennung (nur bei neuem Bild)
 SIGNATURE_SIZE = (48, 12)
 SAME_IMAGE = 6.0        # mittlere Abweichung (0–255), bis zu der zwei Ausschnitte als gleich gelten
 CACHE_SIZE = 12
 NEGATIVE_CONFIRM = 2
 OCR_FAILURES = 3        # so viele gescheiterte Lesungen in Folge bis "nicht prüfbar" (ein Hänger ändert nichts)
-GRACE_AFTER_FOCUS = 1.5  # nach dem Zurückwechseln nicht prüfen: das Spiel zeichnet neu (schwarz/halb) → Flackern
+# Nach dem Zurückwechseln nicht prüfen: das Spiel zeichnet neu (schwarz/halb) → ein sichtbares Overlay würde flackern
+GRACE_AFTER_FOCUS = 1.5
 
 
 # Duell-Menü (Ranked usw.): Fläche mit dem gewählten Deck, darunter der grüne Duell-Knopf mit leuchtender Oberkante.
@@ -142,10 +145,16 @@ class EditorWatcher:
         self._thread: Optional[threading.Thread] = None
         self._was_front = False
         self._grace_until = 0.0
+        self._fast_until = 0.0
 
     @property
     def visible(self) -> Optional[bool]:
         return self.detector.visible if self.detector else None
+
+    @property
+    def fast(self) -> bool:
+        """Editor noch nicht erkannt und das Spiel erst seit Kurzem (oder noch nicht) vorne: öfter nachsehen."""
+        return self.visible is not True and (not self._was_front or time.monotonic() < self._fast_until)
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -160,7 +169,8 @@ class EditorWatcher:
             self._was_front = False
             return False
         if not self._was_front:
-            self._was_front, self._grace_until = True, now + GRACE_AFTER_FOCUS
+            self._was_front, self._fast_until = True, now + FAST_TIME
+            self._grace_until = now if self.visible is False else now + GRACE_AFTER_FOCUS
         return not self.paused and now >= self._grace_until
 
     def _run(self) -> None:
@@ -171,7 +181,7 @@ class EditorWatcher:
                 return deck_editor_visible(sct, state["frame"], self.tesseract_cmd)
 
             self.detector = EditorDetector(read_text)
-            while not self._stop.wait(CHECK_INTERVAL):
+            while not self._stop.wait(FAST_INTERVAL if self.fast else CHECK_INTERVAL):
                 try:
                     if not self._should_check(time.monotonic()):
                         self.tile = None

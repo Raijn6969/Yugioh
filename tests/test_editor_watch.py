@@ -148,9 +148,7 @@ class GraceAfterFocusTest(unittest.TestCase):
         watcher.detector = editor_watch.EditorDetector(lambda: answers.pop(0), clock=lambda: now)
         now = 100.0
         watcher.md_front = True
-        self.assertFalse(watcher._should_check(now))  # erste Sekunden nach dem Start: Schonzeit
-        now += editor_watch.GRACE_AFTER_FOCUS
-        self.assertTrue(watcher._should_check(now))
+        self.assertTrue(watcher._should_check(now))  # noch nichts zu sehen, was flackern könnte: sofort prüfen
         watcher.detector.update(header("Main Deck"))
         self.assertTrue(watcher.detector.update(header("Main Deck")))
         watcher.md_front = False                       # Alt-Tab weg
@@ -167,6 +165,21 @@ class GraceAfterFocusTest(unittest.TestCase):
         self.assertTrue(watcher._should_check(now))    # danach normal
         watcher.paused = True
         self.assertFalse(watcher._should_check(now))
+
+    def test_checks_faster_only_until_the_editor_is_found_or_the_game_was_in_front_for_a_while(self):
+        watcher = editor_watch.EditorWatcher("tesseract")
+        with mock.patch.object(editor_watch.time, "monotonic", side_effect=lambda: now):
+            now = 100.0
+            self.assertTrue(watcher.fast)              # Spiel noch nicht vorne
+            watcher.detector = editor_watch.EditorDetector(lambda: True)
+            watcher.md_front = True
+            watcher._should_check(now)
+            self.assertTrue(watcher.fast)
+            watcher.detector.visible = True
+            self.assertFalse(watcher.fast)
+            watcher.detector.visible = False
+            now += editor_watch.FAST_TIME
+            self.assertFalse(watcher.fast)             # z. B. Duell: nicht dauernd schneller prüfen
 
 
 class ShouldShowTest(unittest.TestCase):
