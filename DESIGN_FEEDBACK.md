@@ -59,6 +59,7 @@ Stand: 24.12.2026
 - Die ganze App läuft mit 144 Hz: jede Bewegung zeigt bei jedem Takt ein neues Bild, keine festen Zwischenstufen.
 - Kein Flackern, Aufblitzen oder Ruckeln beim Öffnen und Wechseln; das Overlay verschwindet sofort, wenn es soll.
 - Keine Dauerschleifen.
+- Ein Klick, der nichts ändert, bewegt auch nichts: Was schon da steht, wird nicht neu aufgebaut.
 
 ### Gesamteindruck
 - **Nie der Claude-Standardlook**, weder im Importer noch in Entwürfen und Vorschaubildern. Dazu zählen: cremefarbener Grund
@@ -119,6 +120,7 @@ Stand: 24.12.2026
 - **24.12.2026** Symbolleiste, die mit den Namen aufklappt: „sehr cool, aber nicht flüssig genug“. Die Namen stehen jetzt in einem
   eigenen Fenster, die Ansicht darunter wird nicht mehr neu gezeichnet. „Plasma-Pink funktioniert maybe nicht?“: Der nötige
   Neustart war zu unauffällig, seine Zeile in den Optionen sieht jetzt aus wie ein Hauptknopf.
+- **24.12.2026** Klick auf eine Extra-Deck-Karte lud die Statistik unten sichtbar neu: „Das muss nicht sein“. Bleibt jetzt stehen.
 
 ## Offen
 

@@ -1270,6 +1270,8 @@ class ExtrasPanel:
 
     def _on_pick(self, key: Optional[str]) -> None:
         """Klick auf eine Karte: unten ihre Einstufung; noch ein Klick (oder daneben) zeigt wieder die Übersicht."""
+        if key is None and self._picked is None:
+            return  # Extra Deck oder daneben: unten steht schon das Richtige, nicht neu aufbauen
         self._picked = None if key == self._picked else key
         self.wall.select(self._picked)
         self._show_strip()

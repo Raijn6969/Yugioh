@@ -915,6 +915,19 @@ class ExtrasPanelTest(unittest.TestCase):
         self.assertIsNone(self.panel.wall.selected)
         self.assertTrue(self.panel._strip_values)  # Verteilung wieder da
 
+    def test_click_on_an_extra_deck_card_leaves_the_overview_alone(self):
+        self.panel.set_scan(self.scan)
+        self.root.update()
+        wall, shown = self.panel.wall, self.panel.strip.inner
+        extra = next(i for i in wall.items if i.card.extra)
+        with mock.patch.object(wall, "_at", return_value=extra):
+            wall._on_click(None)
+            self.assertIs(self.panel.strip.inner, shown)  # nicht neu aufgebaut
+            self.pick("1")
+            wall._on_click(None)                          # eine offene Karte schließt der Klick weiterhin
+        self.assertIsNone(wall.selected)
+        self.assertTrue(self.panel._strip_values)
+
     def test_kpi_click_keeps_only_that_role_bright(self):
         self.panel.animation.set(False)
         self.panel._on_option_changed()
