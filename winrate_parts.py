@@ -31,6 +31,15 @@ def matches_text(count: int) -> str:
     return f"{count} Match" if count == 1 else f"{count} Matches"
 
 
+def sum_text(stats) -> str:
+    """'2 Siege, 1 Niederlage'"""
+    parts = [f"{stats.wins} {'Sieg' if stats.wins == 1 else 'Siege'}",
+             f"{stats.losses} {'Niederlage' if stats.losses == 1 else 'Niederlagen'}"]
+    if stats.draws:
+        parts.append(f"{stats.draws} Remis")
+    return ", ".join(parts)
+
+
 def few_text(matches: int) -> str:
     """Tooltip zu einer gedämpften Winrate ("" = genug Matches)."""
     return f"Erst {matches} von {FEW_MATCHES} Matches: nur eine grobe Richtung" if 0 < matches < FEW_MATCHES else ""

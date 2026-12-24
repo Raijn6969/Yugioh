@@ -20,7 +20,7 @@ from match_history import RANKED
 from rounded_button import RoundedButton, icon_button
 from ui_parts import EDGE_PAD, ScrollFrame, add_tip
 from window_style import BAD, BG, GOOD, MUTED, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, font
-from winrate_parts import Hero, Line, RateBars, Table, few_text, matches_text
+from winrate_parts import Hero, Line, RateBars, Table, few_text, matches_text, sum_text
 
 MODE_KEY = "WINRATE_MODE"  # wie in der Winrate-Ansicht: "ranked" oder "all"
 POLL_MS = 100
@@ -137,7 +137,7 @@ class ReviewPanel:
             return
         self.hero = Hero(self.inner, self.s)
         self.hero.pack(fill=tk.X)
-        self.hero.show(total.wins, total.matches, f"{total.wins} Siege, {total.losses} Niederlagen",
+        self.hero.show(total.wins, total.matches, sum_text(total),
                        matches_text(total.matches) + (f", Münzwurf {total.coin_won} von {total.coin_known} gewonnen"
                                                       if total.coin_known else ", Münzwurf nicht erfasst"))
         self.bars = RateBars(self.inner, self.s)

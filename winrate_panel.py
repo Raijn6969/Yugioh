@@ -24,8 +24,8 @@ from season_review import DAY_START_HOUR  # "Heute" beginnt um 5 Uhr: Wer nach M
 from ui_parts import EDGE_PAD, ScrollFrame, Segment, add_tip
 from utils import parse_deck_code
 from window_style import BAD, BG, MUTED, SIZE_SMALL, SIZE_TEXT, TEXT, WARN, font
-from winrate_parts import (Line, OpponentTable, RESULTS, RateBars, ResultStrip, TrendChart, WinHead, few_text, matches_text,
-                           rate_text, result_mark)
+from winrate_parts import (Line, OpponentTable, RESULTS, RateBars, ResultStrip, TrendChart, WinHead, few_text,
+                           matches_text, rate_text, result_mark, sum_text)
 
 MODE_KEY = "WINRATE_MODE"  # Einstellung: "ranked" oder "all"
 PERIOD_KEY = "WINRATE_PERIOD"  # Einstellung: Schlüssel aus PERIODS
@@ -273,7 +273,7 @@ class WinratePanel:
         self.note.set(f"{matches_text(stats.matches)}, zuletzt {when(stats.last_played, short=True)}")
         self._load_covers((m.deck_code, m.deck_name) for m in self._matches[:RESULTS])
         self.hero.picture_look(self._covers.get(self._matches[0].deck_code, ()))
-        self.hero.set(stats, self._sum_text(stats))
+        self.hero.set(stats, sum_text(stats))
         self.results.show(self._matches)
         self.bars.show(stats)
         self._show_coin(stats)
@@ -284,14 +284,6 @@ class WinratePanel:
             self.chart.pack_forget()
         self.list_segment.set_options(self._list_names())
         self._show_list()
-
-    @staticmethod
-    def _sum_text(stats: WinStats) -> str:
-        parts = [f"{stats.wins} {'Sieg' if stats.wins == 1 else 'Siege'}",
-                 f"{stats.losses} {'Niederlage' if stats.losses == 1 else 'Niederlagen'}"]
-        if stats.draws:
-            parts.append(f"{stats.draws} Remis")
-        return ", ".join(parts)
 
     def _show_empty(self) -> None:
         """Kein Match im Zeitraum: der letzte Spieltag und ein Weg zu allen Matches."""
@@ -311,8 +303,8 @@ class WinratePanel:
                  "season": "Diesen Monat noch kein Match"}.get(self.period, "Kein Match")
         self._load_covers((m.deck_code, m.deck_name) for m in self._shown_matches[:RESULTS])
         self.hero.picture_look(self._covers.get(last[0].deck_code, ()))
-        self.hero.set(stats, self._sum_text(stats), title, f"Zuletzt gespielt am "
-                      f"{time.strftime('%d.%m.%Y', time.localtime(start))}: {self._sum_text(stats)}")
+        self.hero.set(stats, sum_text(stats), title, f"Zuletzt gespielt am "
+                      f"{time.strftime('%d.%m.%Y', time.localtime(start))}: {sum_text(stats)}")
         self.results.show(self._shown_matches)
         self.all_btn.pack(anchor="w", padx=int(EDGE_PAD * self.s), pady=(int(16 * self.s), 0))
 

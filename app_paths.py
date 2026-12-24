@@ -11,7 +11,7 @@ Logs stattdessen in %APPDATA%\\MD_Importer (DATA_DIR).
 import os
 import sys
 
-APP_VERSION = "9.7.1"
+APP_VERSION = "9.8"
 
 
 def _app_dir() -> str:

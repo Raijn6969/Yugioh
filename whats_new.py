@@ -28,6 +28,8 @@ NEWS = (
      "Die Leiste wird gelb und sagt, wie viele Gegner-Decks fehlen."),
     ("Besser", "Klarere Meldungen",
      "Karten, die du prüfen solltest, stehen mit Bild da."),
+    ("Besser", "Startest du den Importer erst später",
+     "Öffne einmal den Deck-Editor, dann zählen deine Duelle. Ein Hinweis über deinem Deck erinnert dich."),
 )
 KINDS = {"Neu": ("#263b2b", GOOD), "Besser": ("#223747", HAND), "Behoben": ("#3a3222", WARN)}
 WIDTH, HEAD = 444, 84

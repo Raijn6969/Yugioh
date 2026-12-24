@@ -4,6 +4,7 @@ import tempfile
 import threading
 import time
 import tkinter as tk
+import types
 import unittest
 from unittest import mock
 
@@ -18,7 +19,7 @@ from history_panel import cover_cards
 from hover_card import HoverCard, HoverContent
 from ui_parts import Field, Segment
 from window_style import BG
-from winrate_parts import Hero, chart_range
+from winrate_parts import Hero, chart_range, sum_text
 
 
 class PureTest(unittest.TestCase):
@@ -179,6 +180,14 @@ class WidgetTest(unittest.TestCase):
         loader.want(["14558127"])
         self.assertIsNone(loader._job)
         self.assertIsNotNone(again.get("14558127"))
+
+
+class SumTextTest(unittest.TestCase):
+    def test_one_is_singular(self):
+        stats = types.SimpleNamespace(wins=11, losses=1, draws=0)
+        self.assertEqual(sum_text(stats), "11 Siege, 1 Niederlage")
+        stats.wins, stats.losses, stats.draws = 1, 0, 2
+        self.assertEqual(sum_text(stats), "1 Sieg, 0 Niederlagen, 2 Remis")
 
 
 if __name__ == "__main__":
