@@ -126,6 +126,8 @@ Stand: 24.12.2026
 
 ## Offen
 
+- Tray-Menü mit den kleinen Karten der Optionen (Wunsch vom 29.12.2026, erst Vorschau): A Knöpfe mit Karte, B wie die
+  Optionen, C Menü als Karte (`entwurf/Tray_Karten.png`). Auswahl offen.
 - Referenzen für starke Yu-Gi-Oh-Designs: `C:\Designs\Yugioh_Referenzen.md`; die besten sollen in einen Design-Skill (B, Folienglanz,
   ist eingebaut; Auswahl aus A und C–F offen).
 - React Bits und Canvas UI liegen als Ideenquelle in `C:\Designs\Bibliotheken` (Web-Code, nicht direkt in Tkinter
