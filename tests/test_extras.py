@@ -1793,14 +1793,14 @@ class ExtrasPanelTest(unittest.TestCase):
         wall = self.panel.wall
         key = wall._order()[-1].card.key
         self.panel._highlight(key)
-        self.pump(0.3)
+        self.pump(0.6)  # Bewegung: bis 0,15 s Warten auf den Aufbau (motion.SETTLE) + 0,16 s
         item = wall.item(key)
         self.assertEqual(item.lift, 1.0)
         self.assertEqual(len(wall.canvas.find_withtag("spot")), 1)
         top, bottom = (f * wall.content_height for f in wall.canvas.yview())
         self.assertTrue(top <= item.y < bottom)
         self.panel._highlight(None)
-        self.pump(0.3)
+        self.pump(0.6)
         self.assertEqual((item.lift, wall.canvas.find_withtag("spot")), (0.0, ()))
 
     def test_change_warning(self):

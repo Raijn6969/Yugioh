@@ -13,23 +13,11 @@ from rounded_button import RoundedButton
 from window_style import (BG, GOOD, HAND, SIZE_HEAD, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE, TEXT, WARN, font)
 
 SEEN_KEY = "SEEN_VERSION"  # Einstellung: zuletzt gestartete Version
-VERSION = "9.8"
+VERSION = "9.8.1"
 NEWS = (
-    ("Neu", "Dein Deck prägt das Fenster",
-     "Kopf, Verlauf und Leiste zeigen die Karten und die Farbe deines Decks. Das gewählte Deck glänzt wie eine "
-     "Secret Rare."),
-    ("Neu", "Winrate mit Bildern",
-     "Letzte Ergebnisse als Bildstreifen, Gegner-Decks mit Bild und farbigen Feldern."),
-    ("Neu", "Import zeigt den Fortschritt im Bild",
-     "Das Deckbild wird farbig, während Karten eingefügt werden."),
-    ("Neu", "Farben zum Aussuchen",
-     "Fünf leuchtende Paletten, vom goldenen Olymp bis zum Blutmond: Optionen → Programm → Farben."),
-    ("Besser", "Erinnerung an die Match History",
-     "Die Leiste wird gelb und sagt, wie viele Gegner-Decks fehlen."),
-    ("Besser", "Klarere Meldungen",
-     "Karten, die du prüfen solltest, stehen mit Bild da."),
-    ("Besser", "Startest du den Importer erst später",
-     "Öffne einmal den Deck-Editor, dann zählen deine Duelle. Ein Hinweis über deinem Deck erinnert dich."),
+    ("Neu", "Tray-Menü im Kartenstil",
+     "Rechtsklick auf das Symbol neben der Uhr: Jeder Knopf zeigt sein Symbol auf einer kleinen Karte, wie in den "
+     "Optionen. „Beenden“ ist rot."),
 )
 KINDS = {"Neu": ("#263b2b", GOOD), "Besser": ("#223747", HAND), "Behoben": ("#3a3222", WARN)}
 WIDTH, HEAD = 444, 84
