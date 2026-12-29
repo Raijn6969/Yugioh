@@ -4,7 +4,7 @@ Alle Rückmeldungen zum Aussehen und zur Bedienung, an einer Stelle. Vor jeder A
 neuen Rückmeldung ergänzen: Regel oben anpassen, Eintrag unten im Verlauf. Widerspricht Neues einer alten Regel, gilt das
 Neue, und die alte Regel wird ersetzt.
 
-Stand: 24.12.2026
+Stand: 29.12.2026
 
 ## Was gilt
 
@@ -33,7 +33,8 @@ Stand: 24.12.2026
 
 ### Tray-Menü
 - Nur Symbole, keine Kartenbilder, keine kräftigen Farben.
-- Einzelne umrandete Knöpfe mit dunkel getöntem Symbolfeld (Entwurf J1).
+- Einzelne umrandete Knöpfe, vorn das Symbol auf einer kleinen Karte wie in den Optionen (Entwurf A vom 29.12.2026).
+- „Beenden“ ist rot.
 - Ein Schalter legt sich animiert um, das Menü bleibt dabei offen.
 
 ### Yu-Gi-Oh-Stil
@@ -89,6 +90,7 @@ Stand: 24.12.2026
 | 23.12.2026 | Grüne Meldungen verschwinden nach 10 Sekunden | „Diagnose kopieren“ entfernt |
 | 23.12.2026 | G2 als „Plasma-Pink“, G3 als „Glut“, beide wählbar | G1 |
 | 23.12.2026 | Folienglanz (Idee B) immer für das gewählte Deck | nur für das beste Deck ab 10 Matches |
+| 29.12.2026 | Tray-Menü A: Knöpfe mit kleiner Karte, „Beenden“ rot | B wie die Optionen, C Menü als Karte, „Beenden“ schwarz |
 
 ## Verlauf der Rückmeldungen
 
@@ -123,11 +125,10 @@ Stand: 24.12.2026
 - **24.12.2026** Klick auf eine Extra-Deck-Karte lud die Statistik unten sichtbar neu: „Das muss nicht sein“. Bleibt jetzt stehen.
 - **24.12.2026** Text zur Handtrap: „funktionieren nicht alle nur im zug des gegners“. Jetzt „in beiden Zügen“ bzw. „nur im Zug
   des Gegners“, je nach Kartentext.
+- **29.12.2026** „auch im tray menü das karten-thema benutzen“, vorher eine Vorschau. Gewählt: „a bitte, beenden rot“.
 
 ## Offen
 
-- Tray-Menü mit den kleinen Karten der Optionen (Wunsch vom 29.12.2026, erst Vorschau): A Knöpfe mit Karte, B wie die
-  Optionen, C Menü als Karte (`entwurf/Tray_Karten.png`). Auswahl offen.
 - Referenzen für starke Yu-Gi-Oh-Designs: `C:\Designs\Yugioh_Referenzen.md`; die besten sollen in einen Design-Skill (B, Folienglanz,
   ist eingebaut; Auswahl aus A und C–F offen).
 - React Bits und Canvas UI liegen als Ideenquelle in `C:\Designs\Bibliotheken` (Web-Code, nicht direkt in Tkinter

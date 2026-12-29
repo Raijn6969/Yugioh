@@ -1578,6 +1578,7 @@ class DarkMenuTest(unittest.TestCase):
             self.assertEqual(icon._menu.items[1]["label"], "Update auf 9.6 installieren")
             self.assertEqual(icon._menu.items[1]["icon"], "\uE896")
             self.assertEqual([i for i in icon._menu.items if i.get("primary")], [icon._menu.items[1]])
+            self.assertTrue(icon._menu.items[1]["tint"])  # auch der Hauptknopf zeigt seine Karte
             icon._menu.invoke(1)
             icon.show_menu(self.root, 500, 500)
             icon._menu.invoke(len(icon._menu.items) - 1)

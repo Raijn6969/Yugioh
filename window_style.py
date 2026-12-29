@@ -65,8 +65,6 @@ def _saved_colors() -> str:
 
 COLORS = _saved_colors()
 globals().update(_GROUNDS.get(COLORS, {}))
-# Symbolfelder im Tray-Menü: nur zum Unterscheiden, ohne Bedeutung, immer mit BG gedämpft
-PINK, TEAL, ORANGE = "#c2608f", "#35a58a", "#d98a4e"
 # Rahmenfarben der Karten (Bildrand): Schlüssel = CardInfo.frame klein, Präfix genügt; sonst Monster
 FRAME_COLORS = {"monster": "#c4733a", "spell": "#18897b", "trap": "#9c3f78", "fusion": "#8a63c9",
                 "synchro": "#d8d8d8", "xyz": "#5a5a5a", "link": "#2a5d9c", "ritual": "#4f7fc4"}

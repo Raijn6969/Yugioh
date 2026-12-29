@@ -20,7 +20,7 @@ import autostart
 import win_api
 from app_icon import create_icon_image
 from dark_menu import DarkMenu
-from window_style import DANGER, ORANGE, PINK, SIZE_TEXT, TEAL, font
+from window_style import DANGER, FRAME_COLORS, SIZE_TEXT, font
 
 try:
     import pystray
@@ -28,8 +28,8 @@ except ImportError:  # Ohne pystray läuft das Programm einfach ohne Tray-Icon
     pystray = None
 
 WM_RBUTTONUP = 0x0205
-# Symbolfelder im Tray-Menü, angelehnt an Kartenrahmen: Falle, Ritual, Zauber, Effektmonster
-REPORT, AUTOSTART, RESTART = PINK, TEAL, ORANGE
+# Kleine Karten im Tray-Menü nach Kartenart, „Mit Windows starten“ wie in den Optionen; Beenden bleibt rot
+UPDATE, REPORT, AUTOSTART, RESTART = (FRAME_COLORS[kind] for kind in ("link", "trap", "monster", "spell"))
 
 
 def _split_title(title: str):
@@ -93,7 +93,7 @@ class TrayIcon:
         menu.add_label(name, badge=version)
         if self._update_version is not None and self._on_update:
             menu.add_command(f"Update auf {self._update_version} installieren", self._on_update,
-                             icon="\uE896", primary=True)
+                             icon="\uE896", tint=UPDATE, primary=True)
         if self._on_report is not None:
             menu.add_command("Fehlerbericht erstellen", self._on_report, icon="\uEBE8", tint=REPORT)
         starts = tk.BooleanVar(master=master, value=autostart.is_enabled())

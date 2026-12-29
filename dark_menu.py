@@ -4,46 +4,47 @@ Gleiche Schnittstelle wie tk.Menu für das, was das Overlay braucht: add_command
 add_checkbutton, invoke(index). RoundedButton(menu=…) klappt es über dem Button auf, popup_at(x, y) mit der
 unteren rechten Ecke an einem Punkt (Tray-Menü). Zusätzlich: add_label (Kopfzeile, optional mit Version rechts),
 add_gap, Symbole (Segoe MDL2 Assets) und Mini-Schalter rechts für Checkbuttons. Einträge mit tint oder
-primary sind einzelne umrandete Knöpfe mit farbigem Symbolfeld.
+primary sind einzelne umrandete Knöpfe; tint zeigt das Symbol auf einer kleinen Karte wie in den Optionen.
 """
 
 import tkinter as tk
 import tkinter.font as tkfont
 from typing import Callable, Dict, List, Optional, Tuple
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageTk
 
 import motion
 import win_api
+from options_view import CARD, PICTURE_Y, render_card
 from rounded_button import render_body
 from ui_parts import HOVER, IDLE, PRESSED, Toggle, clickable, toggle_size
-from window_style import (BG, EDGE, GOOD, HIGHLIGHT, MUTED, PANEL, ROLES, SIZE_HEAD, SIZE_SMALL, SIZE_TEXT,
-                          SIZE_TITLE, TEXT, ClickOutside, apply_frame, font as window_font, icon_font, no_activate,
+from window_style import (BG, EDGE, GOOD, HIGHLIGHT, MUTED, PANEL, ROLES, SIZE_SMALL, SIZE_TEXT, SIZE_TITLE,
+                          TEXT, ClickOutside, apply_frame, font as window_font, icon_font, no_activate,
                           set_alpha, slide_in)
 
 RADIUS = 6
+CARD_X = 9  # linker Rand der kleinen Karte im Knopf
 HOVER_BG = motion.mix(PANEL, HIGHLIGHT, 0.35)
 
 
-def _button_colors(item: dict, state: int) -> Tuple[str, str, str, str, str]:
-    """(Symbolfeld, Symbol, Fläche, Rand, Schrift) eines Knopfes: in Ruhe gedämpft, erst unter der Maus kräftiger."""
+def _button_colors(item: dict, state: int) -> Tuple[str, str, str]:
+    """(Fläche, Rand, Schrift) eines Knopfes: in Ruhe gedämpft, erst unter der Maus in der Farbe seiner Karte."""
     if item.get("primary"):
         idle, ink, _, hover = ROLES["primary"]
         fill = idle if state == IDLE else hover
-        return fill, ink, fill, fill, ink
+        return fill, fill, ink
     tint = item["tint"]
     if state == IDLE:
-        return motion.mix(BG, tint, 0.38), motion.mix(tint, "#ffffff", 0.45), PANEL, EDGE, TEXT
-    return (motion.mix(BG, tint, 0.62), "#ffffff", motion.mix(PANEL, tint, 0.22 if state == HOVER else 0.36),
-            motion.mix(tint, "#ffffff", 0.2), "#ffffff")
+        return PANEL, EDGE, TEXT
+    return motion.mix(PANEL, tint, 0.22 if state == HOVER else 0.36), motion.mix(tint, "#ffffff", 0.2), "#ffffff"
 
 
-def _render_button(width: int, height: int, field_w: int, field: str, fill: str, border: str,
+def _render_button(width: int, height: int, scale: float, tint: str, strong: bool, fill: str, border: str,
                    inset: int) -> Image.Image:
-    """Knopf mit Symbolfeld links; inset: ringsum so viele Pixel kleiner (gedrückt)."""
+    """Knopf mit kleiner Karte links; inset: ringsum so viele Pixel kleiner (gedrückt)."""
     image = render_body(width, height, RADIUS, fill, border, BG, inset)
-    image.paste(render_body(width, height, RADIUS, field, border, BG, inset).crop((0, 0, field_w, height)))
-    ImageDraw.Draw(image).line([field_w, inset, field_w, height - 1 - inset], fill=border)
+    card = render_card(scale, tint, strong)
+    image.paste(card, (int(CARD_X * scale), (height - card.height) // 2), card)
     return image
 
 
@@ -60,7 +61,7 @@ class DarkMenu:
 
     # ── tk.Menu-kompatibel ──
     def add_command(self, label: str, command: Callable, icon: str = "", tint: str = "", primary: bool = False):
-        """tint: Farbe des Symbolfelds, primary: heller Hauptknopf – beides macht aus der Zeile einen Knopf."""
+        """tint: Farbe der kleinen Karte, macht aus der Zeile einen Knopf; primary: dazu hell als Hauptknopf."""
         self.items.append({"label": label, "command": command, "icon": icon, "tint": tint, "primary": primary})
 
     def add_label(self, label: str, badge: str = ""):
@@ -129,18 +130,18 @@ class DarkMenu:
         win.withdraw()  # erst zeigen, wenn es platziert ist (sonst kurz oben links → Taskleiste im Vollbild)
         win.overrideredirect(True)
         win.wm_attributes("-topmost", True)
-        buttons = any(item.get("tint") or item.get("primary") for item in self.items)
+        buttons = any(item.get("tint") for item in self.items)
         body = tk.Frame(win, bg=BG, padx=int((10 if buttons else 6) * s), pady=int(5 * s))
         body.pack()
         text_font = tkfont.Font(root=self.master, font=self.font or "TkDefaultFont")
         head_font = tkfont.Font(root=self.master, font=window_font(SIZE_TITLE, s, bold=True))
         badge_font = tkfont.Font(root=self.master, font=window_font(SIZE_SMALL, s))
-        glyph_font = icon_font(SIZE_HEAD - 1 if buttons else SIZE_TEXT, s)
+        glyph_font = icon_font(SIZE_SMALL - 1 if buttons else SIZE_TEXT, s)
         marks = any("variable" in item and not item.get("toggle") for item in self.items)
         row_h = text_font.metrics("linespace") + 2 * self.row_pady
         pad_x = int((12 if buttons else 9) * s)
         if buttons:
-            left_w = row_h + int(5 * s)  # Symbolfeld
+            left_w = int(30 * s)  # Karte
         else:
             left_w = max(int(22 * s) if any(item.get("icon") for item in self.items) else 0,
                          2 * text_font.measure("0") if marks else 0)
@@ -205,7 +206,7 @@ class DarkMenu:
         """Ein klickbarer Eintrag als Canvas: Fläche, darüber Symbol, Text und Schalter. Reagiert schon beim Drücken,
         ausgelöst wird beim Loslassen über dem Eintrag (daneben loslassen = abbrechen)."""
         s = self.scale
-        button = bool(item.get("tint") or item.get("primary"))
+        button = bool(item.get("tint"))
         row = tk.Canvas(parent, width=width, height=height, bg=BG, highlightthickness=0, bd=0, cursor="hand2")
         row.pack(pady=(0, int(5 * s)) if button else 0)
         is_toggle = bool(item.get("toggle"))
@@ -214,9 +215,10 @@ class DarkMenu:
         def look(state: int) -> Tuple[Optional[ImageTk.PhotoImage], str, str, str]:
             """(Bild der Fläche, Farbe der Fläche, Symbolfarbe, Schriftfarbe)"""
             if button:
-                field, glyph, fill, border, fg = _button_colors(item, state)
-                key = (width, height, left_w, field, fill, border, int(state == PRESSED))
-                return self._photo(("button", *key), lambda: _render_button(*key)), fill, glyph, fg
+                fill, border, fg = _button_colors(item, state)
+                strong = state != IDLE or bool(item.get("primary"))
+                key = (width, height, s, item["tint"], strong, fill, border, int(state == PRESSED))
+                return self._photo(("button", *key), lambda: _render_button(*key)), fill, "#ffffff", fg
             if state == IDLE:
                 return None, BG, MUTED, TEXT
             fill = HOVER_BG if state == HOVER else HIGHLIGHT
@@ -224,8 +226,10 @@ class DarkMenu:
                                 lambda: render_body(width, height, RADIUS, fill, fill, BG)), fill, TEXT, TEXT)
 
         body_id = row.create_image(0, 0, anchor="nw")
-        icon_id = row.create_text(left_w // 2 if button else pad_x + int(7 * s), height // 2,
-                                  text=item.get("icon", ""), font=glyph_font)
+        spot = pad_x + int(7 * s), height // 2
+        if button:  # im Bildfeld der Karte
+            spot = int(CARD_X * s) + int(CARD[0] * s) // 2, (height - int(CARD[1] * s)) // 2 + int(PICTURE_Y * s)
+        icon_id = row.create_text(*spot, text=item.get("icon", ""), font=glyph_font)
         if marks and checked:
             row.create_text(pad_x + left_w // 2 - int(2 * s), height // 2, text="✓", fill=GOOD, font=text_font)
         text_id = row.create_text(pad_x + left_w, height // 2, text=item["label"], anchor="w", font=text_font)

@@ -33,7 +33,7 @@ CARD_X = 13
 
 
 @lru_cache(maxsize=32)
-def _render_card(scale: float, color: str, strong: bool) -> Image.Image:
+def render_card(scale: float, color: str, strong: bool) -> Image.Image:
     """Kleine Karte in der Farbe ihrer Kartenart: Rahmen, dunkles Bildfeld (dort steht das Symbol), Textkasten."""
     k = scale * SUPERSAMPLE
     size = tuple(int(v * scale) for v in CARD)
@@ -68,7 +68,7 @@ class Line(tk.Canvas):
         self.mark = self.create_image(int(3 * s), int(3 * s), anchor="nw")
         self.rule = self.create_line(0, 0, 0, 0, fill=TRACK) if top else None
         card_y = mid - int(CARD[1] * s) // 2
-        self._cards = [ImageTk.PhotoImage(_render_card(s, tint, strong), master=self) for strong in (False, True)]
+        self._cards = [ImageTk.PhotoImage(render_card(s, tint, strong), master=self) for strong in (False, True)]
         self.card = self.create_image(int(CARD_X * s), card_y, anchor="nw")
         self.create_text(int(CARD_X * s) + int(CARD[0] * s) // 2, card_y + int(PICTURE_Y * s), text=icon,
                          fill="#ffffff", font=icon_font(SIZE_SMALL - 1, s))
