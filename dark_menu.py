@@ -3,8 +3,8 @@ Dunkles Auswahlmenü mit abgerundetem Rahmen (statt des nativen Windows-Menüs, 
 Gleiche Schnittstelle wie tk.Menu für das, was das Overlay braucht: add_command, add_radiobutton,
 add_checkbutton, invoke(index). RoundedButton(menu=…) klappt es über dem Button auf, popup_at(x, y) mit der
 unteren rechten Ecke an einem Punkt (Tray-Menü). Zusätzlich: add_label (Kopfzeile, optional mit Version rechts),
-add_gap, Symbole (Segoe MDL2 Assets) und Mini-Schalter rechts für Checkbuttons. Einträge mit tint oder
-primary sind einzelne umrandete Knöpfe; tint zeigt das Symbol auf einer kleinen Karte wie in den Optionen.
+add_gap, Symbole (Segoe MDL2 Assets) und Mini-Schalter rechts für Checkbuttons. Einträge mit tint
+sind einzelne umrandete Knöpfe, das Symbol sitzt auf einer kleinen Karte wie in den Optionen; primary färbt sie hell.
 """
 
 import tkinter as tk
